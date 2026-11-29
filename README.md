@@ -414,11 +414,19 @@ CORS_ORIGIN=*
 MUSICBRAINZ_USER_AGENT=MusicGalaxy/1.0 (contato: seu-email@exemplo.com)
 DISCOGS_TOKEN=seu_token_pessoal_discogs
 DISCOGS_USER_AGENT=MusicGalaxy/1.0
+
+# Proteção das rotas administrativas (obrigatória em produção)
+ADMIN_API_KEY=chave_longa_e_aleatoria
+
+# Opcional: acervo aberto Jamendo (a chave é do dono do projeto)
+JAMENDO_CLIENT_ID=seu_client_id_jamendo
 ```
 
 O Internet Archive não exige chave nem configuração adicional. O endereço da API usado pelo app não fica fixo no código: ele é informado em Ajustes → Servidor da API e salvo no aparelho.
 
-> **Atenção**: `MUSICBRAINZ_USER_AGENT` precisa conter um e-mail de contato real — o MusicBrainz bloqueia User-Agents genéricos. `DISCOGS_TOKEN` precisa ser um token pessoal real gerado na conta Discogs do projeto; sem ele, o adapter opera no limite de 25 req/min (não autenticado) em vez de 60 req/min, e algumas rotas podem responder 401.
+`ADMIN_API_KEY` protege `POST /api/search/ingest` e `POST /api/releases/:id/audio-source`. Em produção, sem a chave, essas rotas respondem 503; em desenvolvimento, sem chave, continuam abertas para testes locais. Envie a chave em `Authorization: Bearer <chave>` ou `X-Admin-Key`.
+
+> **Atenção**: `MUSICBRAINZ_USER_AGENT` precisa conter um e-mail de contato real — o MusicBrainz bloqueia User-Agents genéricos. `DISCOGS_TOKEN` precisa ser um token pessoal real gerado na conta Discogs do projeto; sem ele, o adapter opera no limite de 25 req/min (não autenticado) em vez de 60 req/min, e algumas rotas podem responder 401. Jamendo só entra na descoberta quando `JAMENDO_CLIENT_ID` está configurado; faixas sem `audiodownload_allowed` nunca são oferecidas.
 
 ---
 
@@ -434,7 +442,6 @@ O Internet Archive não exige chave nem configuração adicional. O endereço da
 - `q` (obrigatório) — Termo de busca
 - `limit` (opcional) — Limite de resultados (padrão: 50, máximo: 100)
 - `offset` (opcional) — Offset para paginação (padrão: 0)
-- `category` (opcional) — Filtrar por categoria (release_format, mix_edit, instrumental, playback)
 
 **Resposta:** somente versões com fonte de áudio já resolvida (Regra 7). O filtro é aplicado no SQL antes da paginação; `pendentes_audio` informa quantas versões ainda aguardam descoberta em segundo plano. A busca também dispara a ingestão das fontes externas quando o banco local não tem o termo.
 
@@ -517,6 +524,12 @@ Identifica a música de um trecho de áudio. Corpo: `{ "audio_base64": "<base64>
 #### `GET /health`
 Health check da API.
 
+#### `GET /api/stats`
+Contagens agregadas do acervo: artistas, obras, versões, cobertura de áudio e capa, categorias com áudio, provedores **realmente** gravados no banco e estatísticas do cache de download. Nenhum dado pessoal é exposto.
+
+#### `GET /health/ready`
+Sonda de prontidão: confirma que o processo está ativo e que o MariaDB responde.
+
 #### `GET /api/app/versao`
 Versão do aplicativo que o servidor está publicando. É o que alimenta a busca de atualização no app.
 
@@ -550,9 +563,13 @@ Valores fora do padrão são ignorados com segurança: versão fora do formato `
 TypeScript compilar sem erro não comprova que a lógica funciona. Antes de considerar uma entrega concluída, rode e confirme:
 
 ```bash
-# 1. Tipagem nas duas camadas
+# 1. Tipagem nas duas camadas (ou `npm run typecheck` na raiz)
 cd backend && npx tsc --noEmit
 cd ../mobile && npx tsc --noEmit
+
+# 1-bis. Integridade do banco (somente leitura) e restauração canônica
+cd .. && npm run db:verify
+npm run db:restore
 
 # 2. Testes automatizados (unitários + API com banco real + contrato do app)
 cd backend && npm test

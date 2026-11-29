@@ -4,6 +4,9 @@
   "description": "API Backend para Music Galaxy",
   "main": "dist/index.js",
   "scripts": {
+    "seed:test": "ts-node src/scripts/seedTestData.ts",
+    "db:restore": "ts-node src/scripts/restaurarBanco.ts",
+    "db:verify": "ts-node src/scripts/restaurarBanco.ts --verificar",
     "dev": "ts-node-dev --respawn --transpile-only --ignore-watch node_modules src/index.ts",
     "build": "tsc",
     "start": "node dist/index.js",
@@ -13,18 +16,14 @@
     "test:unit": "tsc -p tsconfig.test.json && node --test \"dist-test/tests/Unit/**/*.test.js\"",
     "test:api": "tsc -p tsconfig.test.json && node --test \"dist-test/tests/api/**/*.test.js\""
   },
-  "keywords": [
-    "music",
-    "api",
-    "express",
-    "typescript"
-  ],
+  "keywords": ["music","api","express","typescript"],
   "author": "",
   "license": "ISC",
   "dependencies": {
     "@types/cheerio": "^0.22.35",
     "axios": "^1.20.0",
     "cheerio": "^1.2.0",
+    "compression": "^1.7.4",
     "cors": "^2.8.5",
     "dotenv": "^16.3.1",
     "express": "^4.18.2",
@@ -33,7 +32,9 @@
     "ffprobe-static": "^3.1.0",
     "fluent-ffmpeg": "^2.1.3",
     "helmet": "^7.1.0",
-    "mysql2": "^3.6.5"
+    "lru-cache": "^10.2.0",
+    "mysql2": "^3.6.5",
+    "typescript": "^5.3.3"
   },
   "devDependencies": {
     "@types/cors": "^2.8.17",

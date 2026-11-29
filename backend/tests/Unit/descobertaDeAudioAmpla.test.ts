@@ -19,7 +19,7 @@ import {
 } from '../../src/services/audioSource/providers/genericWebProvider';
 import { montarParametrosDeEtiquetagem } from '../../src/services/audioSource/tagWriter';
 import { calcularEtiquetasDeGanho, interpretarSaidaEbur128 } from '../../src/services/audioSource/loudness';
-import { montarNomeArquivo, escolherBitrateMp3 } from '../../src/controllers/audioController';
+import { montarContentDisposition, montarNomeArquivo, escolherBitrateMp3 } from '../../src/controllers/audioController';
 
 // ---------- Internet Archive: as consultas, na ordem de precisão ----------
 
@@ -209,6 +209,18 @@ test('o nome do arquivo não repete o mesmo título duas vezes', () => {
   assert.equal(
     montarNomeArquivo({ ...libras, album_name: null, artist_name: 'deadmau5', version_name: 'Ghosts n Stuff' }),
     'deadmau5 - Ghosts n Stuff'
+  );
+});
+
+// Nome entregue ao aparelho: espaços continuam espaços e acento não vira %20/%C3.
+test('Content-Disposition entrega nome legível e filename* para acentos', () => {
+  assert.equal(
+    montarContentDisposition('Queen - A Night at the Opera - Bohemian Rhapsody', 'mp3'),
+    'attachment; filename="Queen - A Night at the Opera - Bohemian Rhapsody.mp3"'
+  );
+  assert.equal(
+    montarContentDisposition("Björk - Debut - Human Behaviour", 'flac'),
+    "attachment; filename=\"Bj_rk - Debut - Human Behaviour.flac\"; filename*=UTF-8''Bj%C3%B6rk%20-%20Debut%20-%20Human%20Behaviour.flac"
   );
 });
 

@@ -11,7 +11,7 @@ import assert from 'node:assert/strict';
 import type { Server } from 'node:http';
 import { once } from 'node:events';
 
-import { RowDataPacket } from 'mysql2';
+import { ResultSetHeader, RowDataPacket } from 'mysql2';
 import { criarApp } from '../../src/app';
 import pool from '../../src/config/database';
 
@@ -110,6 +110,70 @@ interface RespostaArtista {
 let servidor: Server | undefined;
 let baseUrl = '';
 
+// A suíte cria sua própria massa de dados e a remove ao final. Assim ela não
+// depende de nenhum acervo prévio e pode rodar em um banco recém-restaurado.
+const MARCADOR_FIXTURE = 'api-test-fixture-v1';
+const NOME_ARTISTA_FIXTURE = 'Artista Fixture API';
+const TITULO_OBRA_FIXTURE = 'Obra Fixture API';
+
+async function criarFixture(): Promise<void> {
+  const conexao = await pool.getConnection();
+  try {
+    await conexao.beginTransaction();
+
+    const [autores] = await conexao.execute<ResultSetHeader>(
+      `INSERT INTO artists (name, country) VALUES (?, ?)`,
+      [NOME_ARTISTA_FIXTURE, 'Brasil']
+    );
+    const artistaId = autores.insertId;
+
+    const [obras] = await conexao.execute<ResultSetHeader>(
+      `INSERT INTO works (title, artist_id, original_release_year) VALUES (?, ?, ?)`,
+      [TITULO_OBRA_FIXTURE, artistaId, 2020]
+    );
+    const obraId = obras.insertId;
+
+    const [tipos] = await conexao.execute<RowDataPacket[]>(
+      `SELECT id FROM release_types WHERE name = 'Single' LIMIT 1`
+    );
+    const [fontes] = await conexao.execute<RowDataPacket[]>(
+      `SELECT id FROM metadata_sources WHERE name = 'MusicBrainz' LIMIT 1`
+    );
+
+    await conexao.execute(
+      `INSERT INTO releases
+         (work_id, release_type_id, version_name, release_year, metadata_source_id,
+          audio_source_url, audio_source_provider, audio_source_page_url, external_id)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      [
+        obraId,
+        Number(tipos[0]?.['id'] ?? 1),
+        'Versão Fixture API',
+        2020,
+        Number(fontes[0]?.['id'] ?? 1),
+        'https://archive.org/download/api-fixture/api-fixture.mp3',
+        'internet-archive',
+        'https://archive.org/details/api-fixture',
+        MARCADOR_FIXTURE,
+      ]
+    );
+
+    await conexao.commit();
+  } catch (erro) {
+    await conexao.rollback();
+    throw erro;
+  } finally {
+    conexao.release();
+  }
+}
+
+async function removerFixture(): Promise<void> {
+  // Ordem respeita as chaves estrangeiras: versão → obra → artista.
+  await pool.execute(`DELETE FROM releases WHERE external_id = ?`, [MARCADOR_FIXTURE]);
+  await pool.execute(`DELETE FROM works WHERE title = ?`, [TITULO_OBRA_FIXTURE]);
+  await pool.execute(`DELETE FROM artists WHERE name = ?`, [NOME_ARTISTA_FIXTURE]);
+}
+
 before(async () => {
   servidor = criarApp().listen(0, '127.0.0.1');
   await once(servidor, 'listening');
@@ -117,6 +181,7 @@ before(async () => {
   const endereco = servidor.address();
   assert.ok(endereco && typeof endereco === 'object', 'servidor sem endereço');
   baseUrl = `http://127.0.0.1:${endereco.port}`;
+  await criarFixture();
 });
 
 after(async () => {
@@ -125,6 +190,7 @@ after(async () => {
       servidor?.close((erro) => (erro ? reject(erro) : resolve()));
     });
   }
+  await removerFixture();
   await pool.end();
 });
 

@@ -1,0 +1,22 @@
+# Segredos e estado local nunca entram no contexto de build.
+.git
+.env
+.env.*
+!.env.example
+backend/.env
+backend/node_modules
+backend/dist
+backend/dist-test
+backend/cache
+backend/temp
+backend/*.log
+mobile/node_modules
+mobile/.expo
+mobile/dist
+mobile/dist-tests
+mobile/android
+mobile/ios
+node_modules
+app
+vibe_images
+*.log

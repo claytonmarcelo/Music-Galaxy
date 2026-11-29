@@ -3,14 +3,56 @@
 // possam montar a aplicação em uma porta efêmera sem iniciar o servidor real
 // nem duplicar o registro de rotas e middlewares.
 
-import express, { Express } from 'express';
+import express, { Express, Request, Response, NextFunction } from 'express';
+import { randomUUID } from 'crypto';
 import cors from 'cors';
 import helmet from 'helmet';
+import compression from 'compression';
+
+
 import rateLimit from 'express-rate-limit';
 
 import routes from './routes';
+import pool from './config/database';
+import { downloadCache } from './services/downloadCache';
 import { middlewareErros } from './middleware/errorHandler';
 import { criarLimiteReconhecimento } from './middleware/limiteReconhecimento';
+
+let encerrandoServidor = false;
+
+export function marcarServidorEncerrando(): void {
+  encerrandoServidor = true;
+}
+
+export function servidorEstaEncerrando(): boolean {
+  return encerrandoServidor;
+}
+
+function configurarTrustProxy(app: Express): void {
+  const valor = (process.env['TRUST_PROXY'] || '').trim();
+  if (!valor) {
+    if (process.env['NODE_ENV'] === 'production') {
+      app.set('trust proxy', 1);
+    }
+    return;
+  }
+  if (valor === 'true') {
+    app.set('trust proxy', 1);
+  } else if (valor === 'false') {
+    app.set('trust proxy', false);
+  } else if (/^\d+$/.test(valor)) {
+    app.set('trust proxy', parseInt(valor, 10));
+  } else {
+    app.set('trust proxy', valor);
+  }
+}
+
+function middlewareRequestId(req: Request, res: Response, next: NextFunction): void {
+  const recebido = req.get('x-request-id');
+  const id = recebido && /^[a-zA-Z0-9_-]{8,64}$/.test(recebido) ? recebido : randomUUID();
+  res.setHeader('X-Request-Id', id);
+  next();
+}
 
 // ============================================================
 // Configuração de CORS
@@ -36,6 +78,10 @@ function origemPermitida(origin: string | undefined): boolean {
 export function criarApp(): Express {
   const app = express();
 
+  configurarTrustProxy(app);
+  app.use(middlewareRequestId);
+
+  app.use(compression());
   app.use(helmet({
     contentSecurityPolicy: false,
     crossOriginEmbedderPolicy: false,
@@ -101,6 +147,42 @@ export function criarApp(): Express {
     });
   });
 
+  // Sonda de prontidão — verifica se o servidor está ativo e conectado ao MariaDB.
+  app.get('/health/ready', async (_req, res) => {
+    if (encerrandoServidor) {
+      res.status(503).json({
+        status: 'shutting_down',
+        timestamp: new Date().toISOString(),
+      });
+      return;
+    }
+
+    try {
+      const conn = await pool.getConnection();
+      try {
+        await conn.ping();
+      } finally {
+        conn.release();
+      }
+      res.json({
+        status: 'ready',
+        database: 'connected',
+        uptimeSeconds: Math.round(process.uptime()),
+        cache: downloadCache.getStats(),
+        timestamp: new Date().toISOString(),
+      });
+    } catch (err) {
+      res.status(503).json({
+        status: 'unavailable',
+        database: 'disconnected',
+        error: process.env.NODE_ENV === 'production'
+          ? 'Falha na conexão com o banco'
+          : err instanceof Error ? err.message : 'Falha na conexão com o banco',
+        timestamp: new Date().toISOString(),
+      });
+    }
+  });
+
   app.get('/', (_req, res) => {
     res.json({
       name: 'Music Galaxy API',
@@ -113,9 +195,11 @@ export function criarApp(): Express {
         workReleases:   'GET /api/works/:id/releases',
         release:        'GET /api/releases/:id',
         releaseTypes:   'GET /api/release-types',
+        stats:          'GET /api/stats',
         reconhecer:     'POST /api/recognize',
         versaoApp:      'GET /api/app/versao',
         health:         'GET /health',
+        ready:          'GET /health/ready',
       },
     });
   });

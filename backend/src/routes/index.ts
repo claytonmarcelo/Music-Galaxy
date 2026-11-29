@@ -4,6 +4,7 @@
 import { Router } from 'express';
 import { asyncHandler } from '../middleware/errorHandler';
 import { validarParametroBusca, validarPaginacao, validarParamId } from '../middleware/validacao';
+import { exigirChaveAdmin } from '../middleware/adminAuth';
 import { buscarMusicas, forcarIngestion } from '../controllers/searchController';
 import { detalharWork, listarReleasesDeWork, listarWorksPorDecada } from '../controllers/worksController';
 import { detalharRelease, listarReleasesPorData } from '../controllers/releasesController';
@@ -12,6 +13,7 @@ import { detalharArtista, listarObrasArtista } from '../controllers/artistsContr
 import { streamAudio, downloadAudio, definirFonteAudio } from '../controllers/audioController';
 import { reconhecerMusicaNoAudio } from '../controllers/recognitionController';
 import { publicarVersao } from '../controllers/appController';
+import { obterEstatisticasCatalogo } from '../controllers/statsController';
 
 const router = Router();
 
@@ -24,6 +26,12 @@ const router = Router();
 // recompilar o aplicativo.
 
 router.get('/app/versao', publicarVersao);
+
+// ============================================================
+// Estatísticas públicas do catálogo
+// ============================================================
+// Apenas contagens agregadas: nenhum dado pessoal ou segredo é exposto.
+router.get('/stats', asyncHandler(obterEstatisticasCatalogo));
 
 // ============================================================
 // Reconhecimento sonoro
@@ -57,9 +65,11 @@ router.get(
 
 // POST /api/search/ingest
 // Administrativo/interno — força resincronização manual de um termo.
-// Documentado como "uso interno apenas" até existir camada de autenticação.
+// A chave de administrador é exigida em produção; em desenvolvimento, sem
+// chave configurada, o acesso permanece livre para testes locais.
 router.post(
   '/search/ingest',
+  exigirChaveAdmin,
   asyncHandler(forcarIngestion)
 );
 
@@ -176,6 +186,7 @@ router.get(
 router.post(
   '/releases/:id/audio-source',
   validarParamId,
+  exigirChaveAdmin,
   asyncHandler(definirFonteAudio)
 );
 

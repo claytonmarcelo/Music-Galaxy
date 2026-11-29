@@ -1,4 +1,13 @@
-version: '3.8'
+# ============================================================================
+# Music Galaxy — infraestrutura local/opcional
+# ----------------------------------------------------------------------------
+# A stack oficial usa somente MariaDB. O cache de APIs externas vive na própria
+# tabela external_api_cache, então Redis e Mailpit foram removidos: eram
+# serviços ociosos, fora da stack autorizada e sem autenticação nas portas.
+#
+# As senhas não têm valor padrão: defina as variáveis antes de subir o serviço
+# (veja .env.docker.example). Nenhum segredo fica gravado neste arquivo.
+# ============================================================================
 
 services:
   mariadb:
@@ -6,17 +15,13 @@ services:
     container_name: musicgalaxy-mariadb
     restart: unless-stopped
     environment:
-      MARIADB_DATABASE: musicgalaxy
-      MARIADB_USER: musicgalaxy
-      # Senhas vêm do ambiente (ou do .env ao lado deste arquivo).
-      # Os valores padrão mantêm o comportamento anterior para uso local;
-      # em qualquer ambiente compartilhado, defina MARIADB_PASSWORD e
-      # MARIADB_ROOT_PASSWORD — nenhum segredo real fica versionado aqui.
-      MARIADB_PASSWORD: ${MARIADB_PASSWORD:-secret}
-      MARIADB_ROOT_PASSWORD: ${MARIADB_ROOT_PASSWORD:-rootsecret}
+      MARIADB_DATABASE: ${MARIADB_DATABASE:-musicgalaxy}
+      MARIADB_USER: ${MARIADB_USER:-musicgalaxy}
+      MARIADB_PASSWORD: ${MARIADB_PASSWORD:?Defina MARIADB_PASSWORD no ambiente antes de subir o banco}
+      MARIADB_ROOT_PASSWORD: ${MARIADB_ROOT_PASSWORD:?Defina MARIADB_ROOT_PASSWORD no ambiente antes de subir o banco}
       TZ: America/Sao_Paulo
     ports:
-      - "3307:3306"
+      - "${MARIADB_HOST_PORT:-3307}:3306"
     volumes:
       - mariadb_data:/var/lib/mysql
     command: >
@@ -32,41 +37,8 @@ services:
     networks:
       - musicgalaxy-network
 
-  redis:
-    image: redis:7-alpine
-    container_name: musicgalaxy-redis
-    restart: unless-stopped
-    ports:
-      - "6379:6379"
-    volumes:
-      - redis_data:/data
-    command: redis-server --appendonly yes --maxmemory 256mb --maxmemory-policy allkeys-lru
-    healthcheck:
-      test: ["CMD", "redis-cli", "ping"]
-      interval: 10s
-      timeout: 5s
-      retries: 5
-    networks:
-      - musicgalaxy-network
-
-  mailpit:
-    image: axllent/mailpit:latest
-    container_name: musicgalaxy-mailpit
-    restart: unless-stopped
-    ports:
-      - "1025:1025"
-      - "8025:8025"
-    volumes:
-      - mailpit_data:/data
-    networks:
-      - musicgalaxy-network
-
 volumes:
   mariadb_data:
-    driver: local
-  redis_data:
-    driver: local
-  mailpit_data:
     driver: local
 
 networks:

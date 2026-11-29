@@ -1,4 +1,15 @@
-INSERT INTO release_types (name, category) VALUES
+-- ============================================================================
+-- Music Galaxy - Catálogo de tipos de versão (99 entradas)
+-- ----------------------------------------------------------------------------
+-- A fonte canônica é database/schema.sql. Este arquivo existe apenas para
+-- reaplicar os tipos em um banco já criado, sem repetir a criação das tabelas.
+-- INSERT IGNORE mantém a execução idempotente: rodar duas vezes não duplica
+-- nem altera os nomes oficiais já gravados (Regra 8).
+-- ============================================================================
+
+USE musicgalaxy;
+
+INSERT IGNORE INTO release_types (name, category) VALUES
   ('Álbum', 'release_format'),
   ('Single', 'release_format'),
   ('Single Importado', 'release_format'),
@@ -8,6 +19,8 @@ INSERT INTO release_types (name, category) VALUES
   ('Maxi Single Importado', 'release_format'),
   ('Maxi Single Nacional', 'release_format'),
   ('CD Single', 'release_format'),
+  ('CD', 'release_format'),
+  ('DVD', 'release_format'),
   ('Promo CD', 'release_format'),
   ('Promo Vinyl', 'release_format'),
   ('Promo Digital', 'release_format'),

@@ -3,6 +3,10 @@
 // (backend/cache/audio). O set() MOVE o arquivo para o cache e devolve o
 // caminho definitivo — assim o chamador pode apagar apenas os temporários,
 // sem quebrar a entrada recém-criada (correção do ciclo set/unlink).
+//
+// Em produção, aplica limite máximo em disco (DOWNLOAD_CACHE_MAX_MB) com
+// remoção das entradas menos usadas recentemente (LRU) e grava o índice de
+// forma atômica (.tmp → rename) para não corromper em reinícios.
 
 import fs from 'fs/promises';
 import path from 'path';
@@ -13,23 +17,35 @@ interface CacheEntry {
   format: string;
   size: number;
   createdAt: number;
+  lastAccessedAt: number;
   expiresAt: number;
   // Indica se o áudio entregue é realmente sem perdas. Um FLAC gerado a
   // partir de fonte lossy continua sendo FLAC, mas NÃO é lossless.
   lossless?: boolean;
 }
 
+const MB = 1024 * 1024;
+const LIMITE_PADRAO_CACHE_MB = 2048; // 2 GB padrão em disco
+
 class DownloadCache {
   private cacheDir: string;
   private maxAge: number; // em milissegundos
+  private maxBytes: number;
   private entries: Map<string, CacheEntry> = new Map();
   private limpezaAgendada: NodeJS.Timeout | null = null;
+  private inicializacao: Promise<void>;
 
   constructor() {
     // Diretório permanente fora de temp/ — sobrevive à limpeza dos temporários
     this.cacheDir = path.join(__dirname, '../../cache/audio');
     this.maxAge = 24 * 60 * 60 * 1000; // 24 horas
-    this.initialize();
+    const limiteMb = Math.max(
+      64,
+      parseInt(process.env['DOWNLOAD_CACHE_MAX_MB'] || String(LIMITE_PADRAO_CACHE_MB), 10) ||
+        LIMITE_PADRAO_CACHE_MB
+    );
+    this.maxBytes = limiteMb * MB;
+    this.inicializacao = this.initialize();
 
     // Limpeza periódica de entradas expiradas (a cada hora).
     // unref() evita impedir o encerramento do processo.
@@ -59,12 +75,15 @@ class DownloadCache {
       const indexPath = path.join(this.cacheDir, 'index.json');
       const data = await fs.readFile(indexPath, 'utf-8');
       const entries = JSON.parse(data) as Record<string, CacheEntry>;
-      
+
       // Limpar entradas expiradas
       const now = Date.now();
       for (const [key, entry] of Object.entries(entries)) {
         if (entry.expiresAt > now) {
-          this.entries.set(key, entry);
+          this.entries.set(key, {
+            ...entry,
+            lastAccessedAt: entry.lastAccessedAt ?? entry.createdAt ?? now,
+          });
         } else {
           // Remover arquivo expirado
           try {
@@ -74,6 +93,7 @@ class DownloadCache {
           }
         }
       }
+      await this.evictIfNeeded();
     } catch {
       // Índice não existe ou inválido — cache vazio
       this.entries.clear();
@@ -83,14 +103,45 @@ class DownloadCache {
   private async saveEntries(): Promise<void> {
     try {
       const indexPath = path.join(this.cacheDir, 'index.json');
+      const tempPath = `${indexPath}.${process.pid}.tmp`;
       const entriesObj = Object.fromEntries(this.entries);
-      await fs.writeFile(indexPath, JSON.stringify(entriesObj), 'utf-8');
+      await fs.writeFile(tempPath, JSON.stringify(entriesObj), 'utf-8');
+      await fs.rename(tempPath, indexPath);
     } catch (error) {
       console.error('[DownloadCache] Erro ao salvar índice:', error);
     }
   }
 
+  // Garante que o cache em disco não ultrapasse `maxBytes`, removendo primeiro
+  // os arquivos com acesso mais antigo (LRU).
+  private async evictIfNeeded(): Promise<void> {
+    let totalSize = 0;
+    for (const entry of this.entries.values()) {
+      totalSize += entry.size;
+    }
+    if (totalSize <= this.maxBytes) return;
+
+    const ordenadas = Array.from(this.entries.entries()).sort(
+      (a, b) => (a[1].lastAccessedAt || a[1].createdAt) - (b[1].lastAccessedAt || b[1].createdAt)
+    );
+
+    let removidas = 0;
+    for (const [key, entry] of ordenadas) {
+      if (totalSize <= this.maxBytes) break;
+      await fs.unlink(entry.filePath).catch(() => undefined);
+      this.entries.delete(key);
+      totalSize -= entry.size;
+      removidas++;
+    }
+
+    if (removidas > 0) {
+      console.log(`[DownloadCache] Limite de disco atingido: ${removidas} entrada(s) antigas removidas.`);
+      await this.saveEntries();
+    }
+  }
+
   async get(releaseId: number, format: string): Promise<CacheEntry | null> {
+    await this.inicializacao;
     const key = this.getCacheKey(releaseId, format);
     const entry = this.entries.get(key);
 
@@ -107,6 +158,7 @@ class DownloadCache {
     // Verificar se o arquivo ainda existe
     try {
       await fs.access(entry.filePath);
+      entry.lastAccessedAt = Date.now();
       return entry;
     } catch {
       // Arquivo não existe — invalidar entrada
@@ -125,6 +177,7 @@ class DownloadCache {
     filePath: string,
     lossless?: boolean
   ): Promise<string | null> {
+    await this.inicializacao;
     try {
       const stats = await fs.stat(filePath);
       const key = this.getCacheKey(releaseId, format);
@@ -146,16 +199,19 @@ class DownloadCache {
         }
       }
 
+      const agora = Date.now();
       const entry: CacheEntry = {
         filePath: destino,
         format,
         size: stats.size,
-        createdAt: Date.now(),
-        expiresAt: Date.now() + this.maxAge,
+        createdAt: agora,
+        lastAccessedAt: agora,
+        expiresAt: agora + this.maxAge,
         ...(lossless !== undefined ? { lossless } : {}),
       };
 
       this.entries.set(key, entry);
+      await this.evictIfNeeded();
       await this.saveEntries();
 
       console.log(`[DownloadCache] Cache set: releaseId=${releaseId} format=${format} size=${stats.size} path=${destino}`);
@@ -176,7 +232,7 @@ class DownloadCache {
       } catch {
         // Arquivo já não existe
       }
-      
+
       this.entries.delete(key);
       await this.saveEntries();
     }
@@ -221,7 +277,7 @@ class DownloadCache {
     console.log('[DownloadCache] Cache limpo completamente');
   }
 
-  getStats(): { entries: number; totalSize: number } {
+  getStats(): { entries: number; totalSize: number; maxBytes: number } {
     let totalSize = 0;
     for (const entry of this.entries.values()) {
       totalSize += entry.size;
@@ -230,8 +286,37 @@ class DownloadCache {
     return {
       entries: this.entries.size,
       totalSize,
+      maxBytes: this.maxBytes,
     };
   }
+}
+
+// Limpa arquivos órfãos em backend/temp/audio deixados por quedas abruptas.
+export async function limparTemporariosAntigos(idadeMaxMs: number = 60 * 60 * 1000): Promise<number> {
+  const tempDir = path.join(__dirname, '../../temp/audio');
+  let removidos = 0;
+  try {
+    const arquivos = await fs.readdir(tempDir);
+    const limite = Date.now() - idadeMaxMs;
+    for (const arquivo of arquivos) {
+      const caminho = path.join(tempDir, arquivo);
+      try {
+        const stats = await fs.stat(caminho);
+        if (stats.isFile() && stats.mtimeMs < limite) {
+          await fs.unlink(caminho);
+          removidos++;
+        }
+      } catch {
+        // Ignora arquivo já removido em paralelo
+      }
+    }
+    if (removidos > 0) {
+      console.log(`[DownloadCache] Limpeza inicial removeu ${removidos} arquivo(s) temporário(s) antigo(s).`);
+    }
+  } catch {
+    // Diretório temp/audio ainda não existe — comportamento normal
+  }
+  return removidos;
 }
 
 export const downloadCache = new DownloadCache();

@@ -31,6 +31,7 @@ import { SourceOrchestrator } from '../services/audioSource/sourceOrchestrator';
 import { DirectLinkProvider } from '../services/audioSource/providers/directLinkProvider';
 import { GenericWebProvider } from '../services/audioSource/providers/genericWebProvider';
 import { InternetArchiveProvider } from '../services/audioSource/providers/internetArchiveProvider';
+import { JamendoProvider } from '../services/audioSource/providers/jamendoProvider';
 import { AudioIdentity } from '../services/audioSource/types';
 import { gravarEtiquetas, EtiquetasAudio } from '../services/audioSource/tagWriter';
 import { medirLoudness, calcularEtiquetasDeGanho } from '../services/audioSource/loudness';
@@ -40,15 +41,17 @@ import { USER_AGENT, auditarUrl, criarAgentesSeguros, criarBeforeRedirect } from
 const directLinkProvider = new DirectLinkProvider();
 const genericWebProvider = new GenericWebProvider();
 const internetArchiveProvider = new InternetArchiveProvider();
+const jamendoProvider = new JamendoProvider();
 
 // Único orquestrador de áudio do sistema (não existe mais fallback paralelo).
 const sourceOrchestrator = new SourceOrchestrator({
   enableParallelSearch: true,
-  maxConcurrentProviders: 3,
+  maxConcurrentProviders: 4,
   requireExactMatch: true,
   enableFallback: true,
 });
 sourceOrchestrator.registerProvider(internetArchiveProvider);
+sourceOrchestrator.registerProvider(jamendoProvider);
 sourceOrchestrator.registerProvider(genericWebProvider);
 sourceOrchestrator.registerProvider(directLinkProvider);
 
@@ -81,6 +84,22 @@ interface DownloadError extends Error {
   type?: DownloadErrorType;
   retryable?: boolean;
 }
+
+// O cliente recebe sempre uma mensagem em português. Textos crus de axios,
+// FFmpeg ou MariaDB ficam apenas no log do servidor — fora disso, uma falha
+// de rede comum chegaria ao aplicativo como "Request failed with status code".
+const MENSAGENS_PUBLICAS_DOWNLOAD: Record<DownloadErrorType, string> = {
+  SOURCE_UNAVAILABLE: 'A fonte de áudio não está disponível no momento.',
+  FORMAT_UNAVAILABLE: 'A fonte de áudio não está em um formato suportado.',
+  SOURCE_TIMEOUT: 'A fonte de áudio demorou para responder. Tente novamente.',
+  EXTRACTION_FAILED: 'Não foi possível localizar o áudio na fonte informada.',
+  CONVERSION_FAILED: 'Não foi possível converter o áudio no formato solicitado.',
+  VALIDATION_FAILED: 'O arquivo gerado não passou na validação de áudio.',
+  TEMPORARY_NETWORK_ERROR: 'Falha temporária de conexão com a fonte de áudio.',
+  INTERNAL_ERROR: 'Não foi possível preparar o download. Tente novamente em instantes.',
+  NO_SUITABLE_SOURCE: 'Nenhuma fonte de áudio disponível para esta versão.',
+  FILE_TOO_LARGE: 'O arquivo de áudio é grande demais para processar.',
+};
 
 // Dados da release necessários para resolver a fonte de áudio.
 // Versão simples e exportada: permite que outros controllers (ex.: a fila de
@@ -218,6 +237,18 @@ export function montarNomeArquivo(release: DadosReleaseParaAudio): string {
     .filter(Boolean);
 
   return [...new Set(partes)].join(' - ').replace(/[<>:"/\\|?*]/g, '').trim().substring(0, 200);
+}
+
+// Cabeçalho de download do arquivo com nome legível (Regra 8). Codificar o nome
+// inteiro com encodeURIComponent fazia o aparelho salvar "Queen%20-%20..."
+// em vez de "Queen - ..." — medido em 29/11/2026. O nome ASCII vai em
+// `filename`; acentos ganham também `filename*` (RFC 5987), que é o que os
+// navegadores e gerenciadores usam para gravar "Björk" corretamente.
+export function montarContentDisposition(nomeArquivo: string, extensao: string): string {
+  const nomeCompleto = `${nomeArquivo}.${extensao}`.replace(/[\r\n"]/g, ' ');
+  const ascii = nomeCompleto.replace(/[^\x20-\x7e]/g, '_');
+  if (nomeCompleto === ascii) return `attachment; filename="${ascii}"`;
+  return `attachment; filename="${ascii}"; filename*=UTF-8''${encodeURIComponent(nomeCompleto)}`;
 }
 
 // Etiquetas que vão dentro do arquivo. Nada é inventado: o que não existe no
@@ -524,10 +555,12 @@ export async function downloadAudio(req: Request, res: Response): Promise<void> 
     console.error(`[AudioDownload] releaseId=${releaseId} status=failed duration=${totalDuration}s error=`, erro?.message ?? err);
 
     if (!res.headersSent) {
-      res.status(erro?.type === DownloadErrorType.NO_SUITABLE_SOURCE ? 404 : 503).json({
+      const tipo = erro?.type ?? DownloadErrorType.INTERNAL_ERROR;
+      res.status(tipo === DownloadErrorType.NO_SUITABLE_SOURCE ? 404 : 503).json({
         success: false,
-        error: erro?.message || 'Falha ao baixar áudio',
-        errorType: erro?.type ?? DownloadErrorType.INTERNAL_ERROR,
+        error: MENSAGENS_PUBLICAS_DOWNLOAD[tipo],
+        errorType: tipo,
+        ...(process.env.NODE_ENV !== 'production' ? { detalhe: erro?.message } : {}),
       });
     }
   }
@@ -919,7 +952,7 @@ async function servirArquivo(
   const extensao = caminho.split('.').pop() ?? 'mp3';
 
   res.setHeader('Content-Type', mimeType);
-  res.setHeader('Content-Disposition', `attachment; filename="${encodeURIComponent(nomeArquivo)}.${extensao}"`);
+  res.setHeader('Content-Disposition', montarContentDisposition(nomeArquivo, extensao));
   res.setHeader('Cache-Control', 'public, max-age=86400');
   res.setHeader('X-Cache', statusCache);
   res.setHeader('X-Audio-Lossless', lossless === null ? 'unknown' : String(lossless));
@@ -1049,7 +1082,7 @@ export async function definirFonteAudio(req: Request, res: Response): Promise<vo
     res.status(400).json({
       success: false,
       error: 'Não foi possível validar uma fonte de áudio nessa URL',
-      detalhe: resultado.error ?? 'URL rejeitada (plataforma proibida, formato inválido ou indisponível)',
+      detalhe: 'URL rejeitada (plataforma proibida, formato inválido ou indisponível)',
     });
     return;
   }

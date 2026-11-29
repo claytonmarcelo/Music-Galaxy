@@ -141,7 +141,10 @@ CREATE TABLE IF NOT EXISTS releases (
 
   INDEX idx_releases_work (work_id),
   INDEX idx_releases_type (release_type_id),
-  INDEX idx_releases_version_name (version_name)
+  INDEX idx_releases_version_name (version_name),
+  INDEX idx_releases_year (release_year),
+  INDEX idx_releases_audio_created (audio_source_url(191), created_at),
+  INDEX idx_releases_work_audio (work_id, audio_source_url(191))
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 -- ============================================================================
@@ -194,12 +197,12 @@ CREATE TABLE IF NOT EXISTS ingestion_log (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 -- ============================================================================
--- Seed: release_types
+-- Semente: release_types
 -- Popula o catálogo fixo de formatos e versões exigidos pela Regra de
 -- Pesquisa Musical Completa. Lista consolidada a partir da especificação
 -- oficial do projeto.
 -- ============================================================================
-INSERT INTO release_types (name, category) VALUES
+INSERT IGNORE INTO release_types (name, category) VALUES
   -- Formatos de lançamento
   ('Álbum', 'release_format'),
   ('Single', 'release_format'),
@@ -308,12 +311,12 @@ INSERT INTO release_types (name, category) VALUES
   ('Playback Rework', 'playback');
 
 -- ============================================================================
--- Seed: metadata_sources
+-- Semente: metadata_sources
 -- Fontes externas oficiais de onde o Music Galaxy consulta capas e
 -- metadados de versões. Obrigatório popular esta tabela antes de qualquer
 -- ingestão, já que "releases.metadata_source_id" é NOT NULL.
 -- ============================================================================
-INSERT INTO metadata_sources (name, base_url) VALUES
+INSERT IGNORE INTO metadata_sources (name, base_url) VALUES
   ('MusicBrainz', 'https://musicbrainz.org/ws/2'),
   ('Cover Art Archive', 'https://coverartarchive.org'),
   ('Discogs', 'https://api.discogs.com');

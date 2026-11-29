@@ -1,87 +1,107 @@
-# Music Galaxy - Banco de Dados MariaDB
+# Music Galaxy — Banco de Dados MariaDB
 
-## Configuração no WampServer64
+Documentação operacional do banco do Music Galaxy. Toda a estrutura é definida
+em `schema.sql`, que é a **única fonte canônica**. A porta **3307** é definitiva
+para o WampServer64 e não deve ser alterada.
 
-### 1. Acessar o phpMyAdmin
-- Abra o navegador e acesse: http://localhost/phpmyadmin
-- Faça login com suas credenciais (geralmente root sem senha)
+## Estrutura
 
-### 2. Criar o banco de dados
-- Execute o script `schema.sql` (inclui schema completo e seeds)
+| Tabela | Finalidade |
+|---|---|
+| `artists` | Artistas e bandas com nome oficial (Regra 8) |
+| `works` | Obras musicais conceituais, independentes das versões |
+| `releases` | Uma linha por versão/lançamento (Regra 2) |
+| `release_types` | Catálogo fixo de 99 formatos, edições, instrumentais e playbacks (Regra 6) |
+| `metadata_sources` | Fontes oficiais: MusicBrainz, Cover Art Archive e Discogs |
+| `external_api_cache` | Cache de respostas externas com TTL, no próprio MariaDB |
+| `ingestion_log` | Auditoria de cada consulta às fontes, inclusive "não encontrado" (Regra 7) |
 
-### 3. Via linha de comando (alternativa)
+Relacionamentos: `works → artists` (N:1), `releases → works` (N:1),
+`releases → release_types` (N:1), `releases → metadata_sources` (N:1).
+Todas as tabelas usam `utf8mb4` com collation `utf8mb4_unicode_ci`.
+
+Favoritos, playlists, histórico e downloads do usuário ficam no aparelho
+(AsyncStorage do aplicativo). O banco guarda apenas o catálogo musical.
+
+## Regras refletidas no banco
+
+- **Regra 1:** `cover_url` é preenchido só com a capa oficial da fonte; `NULL`
+  significa "sem capa" e nunca deve ser inventado.
+- **Regra 2:** nenhuma versão substitui outra; cada uma tem registro próprio.
+- **Regra 3:** `audio_source_url`, `audio_source_provider` e
+  `audio_source_page_url` guardam fontes web abertas. As colunas legadas
+  (`audio_preview_url`, `streaming_url`, `download_url`, `youtube_video_id`)
+  permanecem `NULL` e são somente leitura para a aplicação.
+- **Regra 7:** versões sem `audio_source_url` continuam no banco, mas o filtro
+  de exibição é feito no SQL da API antes da paginação.
+
+## Restauração
+
+O comando abaixo aplica o schema canônico, remove somente os registros de
+teste identificados por marqueiras verificadas e confere o resultado. É
+idempotente: pode ser executado quantas vezes for necessário.
+
 ```bash
-# Acessar o MySQL/MariaDB
-mysql -u root -p -P 3307
-
-# Executar script completo (inclui schema e seeds)
-source C:/wamp64/www/musicgalaxy/database/schema.sql
+cd backend
+npm run db:restore
 ```
 
-## Estrutura do Banco
+Para apenas inspecionar o banco, sem escrever nada:
 
-### Tabelas Principais
-- `artists` - Artistas/bandas responsáveis pelas obras musicais
-- `works` - Obras musicais conceituais (a música em si, independente de versões)
-- `releases` - Cada versão/lançamento específico de uma obra (coração da Regra 2)
-- `release_types` - Catálogo fixo de formatos e tipos de versão
-- `metadata_sources` - Fontes de metadados (Discogs, MusicBrainz, etc)
-
-### Relacionamentos
-- works → artists (N:1)
-- releases → works (N:1)
-- releases → release_types (N:1)
-- releases → metadata_sources (N:1)
-
-## Regras de Negócio Implementadas
-
-### Regra 1 - Capa Oficial
-- Campo `cover_url` só é preenchido quando a fonte fornece a capa oficial
-- NULL quando não há capa disponível (exibir "Sem Capa" no frontend)
-- Nunca gerar, criar ou substituir capas artificialmente
-
-### Regra 2 - Pesquisa Completa
-- Cada release é um registro independente (nenhuma versão substitui outra)
-- Catálogo completo de 60+ tipos de release_types
-- Suporta todas as categorias: release_format, mix_edit, instrumental, playback
-- Cada versão tem seus próprios metadados completos
-
-## Seeds Incluídos
-
-O arquivo `schema.sql` inclui automaticamente:
-
-### release_types (60+ tipos)
-- **release_format**: Álbum, Single, EP, Maxi Single, Promo, White Label, Box Set, Deluxe Edition, Remastered, etc.
-- **mix_edit**: Acapella, Karaoke, Radio Edit, Extended Mix, Club Mix, Remix, Dub Mix, VIP Mix, etc.
-- **instrumental**: Instrumental Original, Instrumental Remix, Instrumental Extended, etc.
-- **playback**: Playback Original, Playback Remix, Playback Extended, etc.
-
-### metadata_sources
-- Discogs
-- MusicBrainz
-- Manual
-
-## Manutenção
-
-### Backup
 ```bash
-# Exportar banco de dados
-mysqldump -u root -p -P 3307 musicgalaxy > backup_musicgalaxy.sql
-
-# Importar backup
-mysql -u root -p -P 3307 musicgalaxy < backup_musicgalaxy.sql
+npm run db:verify
 ```
 
-### Limpar banco (cuidado!)
+Os dois comandos também existem na raiz do projeto (`npm run db:restore` e
+`npm run db:verify`). A checagem falha se faltar tabela, se o catálogo não
+tiver 99 tipos ou 3 fontes, se houver resíduo de teste ou se alguma fonte de
+áudio proibida pela Regra 3 estiver gravada.
+
+Aplicação direta pelo cliente MariaDB (alternativa sem Node):
+
+```bash
+mysql -h 127.0.0.1 -P 3307 -u root --default-character-set=utf8mb4 < database/schema.sql
+```
+
+Não use `seed_release_types.sql` como fonte principal: ele é um complemento
+idempotente para reaplicar os 99 tipos em um banco já criado. Os arquivos
+`create_*.sql` e a migração `add_youtube_video_id.sql` são históricos e
+estão desatualizados em relação ao schema definitivo.
+
+## Backup
+
+```bash
+mysqldump -h 127.0.0.1 -P 3307 -u root --default-character-set=utf8mb4 ^
+  --single-transaction --routines --triggers --databases musicgalaxy > backup_musicgalaxy.sql
+```
+
+Para restaurar um backup completo (isso **substitui** o catálogo atual):
+
+```bash
+mysql -h 127.0.0.1 -P 3307 -u root --default-character-set=utf8mb4 < backup_musicgalaxy.sql
+```
+
+## Conexão com o backend
+
+Configuração em `backend/.env`:
+
+```env
+DB_HOST=127.0.0.1
+DB_PORT=3307
+DB_USER=root
+DB_PASSWORD=
+DB_NAME=musicgalaxy
+DB_POOL_LIMIT=15
+```
+
+O tamanho do pool é configurável por `DB_POOL_LIMIT` (mínimo 2, padrão 15).
+
+## Verificação manual
+
 ```sql
-DROP DATABASE musicgalaxy;
+SELECT COUNT(*) FROM release_types;   -- 99
+SELECT COUNT(*) FROM metadata_sources; -- 3
+SELECT TABLE_NAME, TABLE_COLLATION
+  FROM information_schema.TABLES
+ WHERE TABLE_SCHEMA = 'musicgalaxy';   -- todas utf8mb4_unicode_ci
 ```
-
-## Conexão com Backend
-
-O backend deve conectar ao MariaDB usando:
-- Host: localhost
-- Porta: 3307 (configurar em backend/.env)
-- Usuário: root (ou conforme configuração)
-- Senha: (conforme configuração do WampServer64)
-- Banco: musicgalaxy

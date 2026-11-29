@@ -17,6 +17,8 @@
     "dev:backend": "npm --workspace backend run dev",
     "dev": "concurrently --names backend,mobile --prefix-colors cyan,magenta \"npm run dev:backend\" \"npm run dev:mobile\"",
     "build:backend": "npm --workspace backend run build",
+    "db:restore": "npm --workspace backend run db:restore",
+    "db:verify": "npm --workspace backend run db:verify",
     "typecheck": "npm --workspace backend run typecheck && npm --workspace mobile run typecheck",
     "test": "npm --workspace backend run test",
     "test:api": "npm --workspace backend run test:api",

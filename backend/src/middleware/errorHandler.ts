@@ -63,6 +63,7 @@ export function middlewareErros(
   err: Error,
   req: Request,
   res: Response,
+// eslint-disable-next-line @typescript-eslint/no-unused-vars
   _next: NextFunction
 ): void {
   // Determina o código HTTP adequado
@@ -84,15 +85,24 @@ export function middlewareErros(
     console.error(`[ERRO] ${req.method} ${req.path} → ${status}: ${err.message}`);
   }
 
+  // Mensagem de domínio é pública; detalhe técnico de biblioteca (mysql2,
+  // axios, FFmpeg) fica apenas no log. Em produção, um erro inesperado nunca
+  // deve entregar texto cru em inglês ao aplicativo.
+  const mensagemPublica = erroDoParser
+    ? erroDoParser.mensagem
+    : err instanceof ErroAplicacao
+      ? err.message
+      : process.env.NODE_ENV === 'production'
+        ? 'Erro interno do servidor. Tente novamente em instantes.'
+        : err.message || 'Erro interno do servidor';
+
   const resposta: {
     success: boolean;
     error: string;
     data?: Record<string, unknown>;
   } = {
     success: false,
-    error: erroDoParser
-      ? erroDoParser.mensagem
-      : err.message || 'Erro interno do servidor',
+    error: mensagemPublica,
   };
 
   // Detalhe público opcional (ex.: status do reconhecimento sonoro).
