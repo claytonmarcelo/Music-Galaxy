@@ -17,5 +17,12 @@
     "sourceMap": true
   },
   "include": ["src/**/*"],
-  "exclude": ["node_modules", "dist"]
+  "exclude": ["node_modules", "dist"],
+  // `files: true` faz o ts-node carregar também as declarações ambientais de
+  // src/types (por exemplo `declare module 'compression'`). Sem isso, rodar
+  // `ts-node src/index.ts` falhava com TS7016 embora `tsc --noEmit` passasse,
+  // porque o ts-node só compila o que é importado a partir da entrada.
+  "ts-node": {
+    "files": true
+  }
 }

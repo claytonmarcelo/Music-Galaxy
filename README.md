@@ -105,9 +105,9 @@ O mecanismo de pesquisa localiza e apresenta todas as versões existentes de uma
 - **Falha explícita** — quando não há fonte confiável, a versão não é exibida na busca (Regra 7) e permanece na fila de resolução em segundo plano; nunca se inventa uma fonte ou um áudio.
 
 ### Reconhecimento Sonoro (identificar a música que está tocando)
-- **Captura no aparelho** — o botão de microfone dentro do campo de busca grava um trecho curto (12 s, com contagem regressiva de 3 s) usando `expo-audio`. A permissão é pedida só no momento da ação e o microfone é liberado ao sair da tela ou mandar o app para o fundo.
+- **Captura no aparelho** — o botão de microfone dentro do campo de busca grava um trecho curto (12 s, começando na hora) usando `expo-audio`. A permissão é pedida só no momento da ação e o microfone é liberado ao sair da tela ou mandar o app para o fundo. Ao identificar, a busca no catálogo dispara sozinha.
 - **Envio ao backend** — a amostra é lida em base64 (`expo-file-system/legacy` no Android/iOS, `FileReader` na web) e enviada para `POST /api/recognize`. O arquivo temporário é apagado logo após a análise, em qualquer caminho de saída.
-- **Provedor AudD** — `auddProvider` fala com a API pública do AudD usando `api_token` no corpo da requisição (nunca na URL) e o áudio em `multipart/form-data`. A credencial fica **apenas** no backend (`AUDD_TOKEN` no `.env`) e nunca é exposta ao aplicativo.
+- **Provedor AudD já pronto para uso** — `auddProvider` fala com a API pública do AudD usando `api_token` no corpo da requisição (nunca na URL) e o áudio em `multipart/form-data`. **Sem `AUDD_TOKEN`, o servidor usa o token público de demonstração** e a resposta traz `demo: true` (o painel avisa): a identificação funciona sem cadastro e sem configuração. A credencial própria fica **apenas** no backend e nunca é exposta ao aplicativo; conferir com `npm run recognize:check`.
 - **Contrato honesto** — o painel só exibe título, artista, álbum e confiança **exatamente** como o serviço respondeu. Sem correspondência, o app avisa que não encontrou a música e **não** preenche o campo de busca com nenhuma sugestão inventada.
 - **Erros tratados em português** — permissão negada, microfone indisponível, falta de internet, credencial inválida, excesso de tentativas e falha do provedor viram mensagens claras, com "Tentar novamente" e "Cancelar" no painel. Cada falha tem um título próprio ("Microfone bloqueado", "Sem conexão com o servidor"…) e o painel lembra que a busca por texto continua funcionando.
 - **Destino da amostra informado** — como o reconhecimento usa um serviço externo, o app **diz** para onde o trecho vai: ele sai do aparelho, passa pelo servidor do Music Galaxy e é analisado pelo serviço de reconhecimento. O aviso aparece no painel durante a captura, está no manual do aplicativo e na permissão de microfone do sistema. Nada é gravado: nem no aparelho depois da análise, nem no banco, nem em log.
@@ -378,10 +378,10 @@ mysql -u root -p -P 3307 musicgalaxy < database/schema.sql
 # 3. Instale e inicie o backend
 cd backend
 npm install
-cp .env.example .env
-# Edite o arquivo .env com suas credenciais e chaves de API
-
 npm run dev
+# O .env é opcional: sem ele, o servidor usa os padrões locais
+# (127.0.0.1:3307/musicgalaxy, root sem senha) e o reconhecimento
+# sonoro já funciona no modo de demonstração — nada a instalar por fora.
 
 # 4. Em outro terminal, instale e inicie o frontend mobile
 cd mobile
@@ -389,19 +389,19 @@ npm install
 npm start
 ```
 
-O backend estará disponível em `http://localhost:3001` e o app pode ser aberto no Expo Go ou emulador.
+O backend estará disponível em `http://localhost:3001` e o app pode ser aberto no Expo Go ou emulador. O `ffmpeg`/`ffprobe` também já vêm no projeto (pacotes `ffmpeg-static` e `ffprobe-static`), então não há binário externo a instalar.
 
 ---
 
 ## Configuração
 
-Crie um arquivo `.env` na pasta `backend/` baseado no `.env.example`:
+O backend sobe **sem nenhum arquivo `.env`**: os padrões locais valem para o MariaDB (127.0.0.1:3307, `root` sem senha, banco `musicgalaxy`) e o reconhecimento sonoro já funciona no modo de demonstração. Crie o `.env` (copiando o `.env.example`) apenas quando quiser trocar porta, senha do banco, limites ou usar credenciais próprias:
 
 ```env
 PORT=3001
 NODE_ENV=development
 
-DB_HOST=localhost
+DB_HOST=127.0.0.1
 DB_PORT=3307
 DB_NAME=musicgalaxy
 DB_USER=root
@@ -414,6 +414,11 @@ CORS_ORIGIN=*
 MUSICBRAINZ_USER_AGENT=MusicGalaxy/1.0 (contato: seu-email@exemplo.com)
 DISCOGS_TOKEN=seu_token_pessoal_discogs
 DISCOGS_USER_AGENT=MusicGalaxy/1.0
+
+# Reconhecimento sonoro: vazio = token público de demonstração do AudD.
+# Token gratuito próprio: https://dashboard.audd.io
+AUDD_TOKEN=
+AUDD_DEMO_MODE=auto
 
 # Proteção das rotas administrativas (obrigatória em produção)
 ADMIN_API_KEY=chave_longa_e_aleatoria

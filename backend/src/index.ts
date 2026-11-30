@@ -7,7 +7,11 @@ import dotenv from 'dotenv';
 import type { Server } from 'http';
 
 import { criarApp, marcarServidorEncerrando } from './app';
-import pool, { testarConexaoBanco } from './config/database';
+import pool, { CONFIG_BANCO, testarConexaoBanco } from './config/database';
+import {
+  provedorDisponivel,
+  tokenEmDemonstracao,
+} from './services/recognition/recognitionService';
 import { iniciarPreenchimentoDeCapas } from './services/covers/coverResolver';
 import { limparTemporariosAntigos } from './services/downloadCache';
 import { limparCacheExpirado } from './services/cache/externalApiCache';
@@ -122,7 +126,22 @@ async function iniciar(): Promise<void> {
       console.log(`[SERVER] Music Galaxy API rodando em http://0.0.0.0:${porta}`);
       console.log(`[SERVER] Acesso local: http://localhost:${porta}`);
       console.log(`[SERVER] Ambiente: ${process.env['NODE_ENV'] || 'development'}`);
-      console.log(`[SERVER] Banco: ${process.env['DB_HOST']}:${process.env['DB_PORT']}/${process.env['DB_NAME']}`);
+      console.log(`[SERVER] Banco: ${CONFIG_BANCO.host}:${CONFIG_BANCO.port}/${CONFIG_BANCO.database}`);
+
+      // Estado do reconhecimento sonoro na subida: o aplicativo funciona sem
+      // nenhuma configuração (token público de demonstração). O dono vê aqui
+      // se já existe credencial própria; a credencial nunca é impressa.
+      if (!provedorDisponivel()) {
+        console.warn(
+          '[RECOGNITION] Provedor desligado: AUDD_TOKEN vazio e AUDD_DEMO_MODE=off.'
+        );
+      } else if (tokenEmDemonstracao()) {
+        console.log(
+          '[RECOGNITION] Pronto — modo de demonstração (nenhuma configuração necessária).'
+        );
+      } else {
+        console.log('[RECOGNITION] Pronto — credencial própria configurada.');
+      }
     });
 
     registrarEncerramentoGracioso(servidor);

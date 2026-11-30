@@ -10,12 +10,23 @@ dotenv.config();
 // Pool de conexões — reutiliza conexões abertas em vez de abrir uma nova por requisição.
 const limiteConexoes = Math.max(2, parseInt(process.env.DB_POOL_LIMIT || '15', 10) || 15);
 
-const pool = mysql.createPool({
-  host: process.env.DB_HOST || 'localhost',
+// Configuração efetiva da conexão, com os padrões do ambiente local.
+// Fica exportada para o log de subida mostrar o que está sendo usado de
+// verdade (antes o log imprimia "undefined" quando não havia .env).
+export const CONFIG_BANCO = {
+  host: process.env.DB_HOST || '127.0.0.1',
   port: parseInt(process.env.DB_PORT || '3307', 10),
   user: process.env.DB_USER || 'root',
   password: process.env.DB_PASSWORD || '',
   database: process.env.DB_NAME || 'musicgalaxy',
+};
+
+const pool = mysql.createPool({
+  host: CONFIG_BANCO.host,
+  port: CONFIG_BANCO.port,
+  user: CONFIG_BANCO.user,
+  password: CONFIG_BANCO.password,
+  database: CONFIG_BANCO.database,
   waitForConnections: true,
   connectionLimit: limiteConexoes, // Máximo de conexões simultâneas no pool
   queueLimit: 0,                   // Sem limite de fila de espera por conexão
