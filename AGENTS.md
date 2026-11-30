@@ -134,6 +134,18 @@ musicgalaxy/
 - Garantia executável: `backend/tests/Unit/estilosMusicais.test.ts` captura as URLs reais de MusicBrainz e Discogs e falha se aparecer `tag:`, `genre:`, `style:` ou parâmetro equivalente. O teste roda em `npm run test`.
 - Limite honesto: a regra é sobre **não restringir por estilo**. O que aparece no aplicativo depende de existir áudio em site aberto (Regra 3) e de a fonte oficial responder (Regra 7) — ausência de cobertura não autoriza inventar resultado nem filtrar estilo.
 
+### Regra 10 — Música Inteira, Sem Vinheta, com Qualidade e Volume Honestos
+- "O projeto deve ter musicas inteiras, sem vinhetas, qualidade sonora impecavel, bom volume, todos os estilos mundiais nacional, internacional e etc..."
+- **Nada aqui filtra estilo (Regra 9)** — a regra corta conteúdo incompleto (vinheta, prévia, efeito sonoro), nunca gênero, país ou época.
+- `backend/src/services/audioSource/qualidadeFaixa.ts` é o módulo puro da regra: `DURACAO_MINIMA_MUSICA_SEGUNDOS = 30`, `duracaoIndicaVinheta()` e `temMarcadorDeVinheta()`. É aplicado pelo `exactMatchEngine.ts`, então vale para **todo** candidato — Internet Archive, Openverse, Jamendo, busca web.
+- **Piso de 30 segundos** — abaixo disso o candidato é vinheta/prévia (prévias comerciais têm exatamente 30 s; vinhetas ficam entre 3 e 20 s). Duração desconhecida **não** é cortada (a validação do arquivo decide depois), e a faixa que já é curta por si continua válida: `Napalm Death — You Suffer` (12 s) passa porque a identidade declara 12 s.
+- **Marcadores de conteúdo incompleto** — `preview`, `prévia`, `sample`, `snippet`, `teaser`, `trailer`, `jingle`, `vinheta`, `bumper`, `sfx`, `efeito sonoro`, `sound effect`, inclusive plural e sem acento. A procura é feita **só na sobra do título** em relação ao título pedido (`evidenciaDeVersao`), para uma música chamada "Jingle Bells" e o artista Sting não serem confundidos com vinheta — os dois casos estão presos em teste.
+- **Prévia de efeito sonoro não entra em nenhum caminho** — o Openverse devolve do Freesound apenas prévia (`-hq.mp3`); esses itens são descartados pelo provedor antes de virar candidato.
+- **Qualidade é medida, não presumida** — `sourceRanker.ts` prefere FLAC/lossless, maior bitrate, maior frequência e mais canais; `detectAudioFormat` + `escolherBitrateMp3` leem a taxa real do arquivo e **nunca inflam** um upload de 128 kbps para 320. O nome do arquivo entregue leva a taxa que o arquivo realmente tem.
+- **Volume é medido e etiquetado, não processado** — `loudness.ts` roda `ebur128` (ITU-R BS.1770) e grava `REPLAYGAIN_TRACK_GAIN`/`PEAK` e `R128_TRACK_GAIN` (FLAC); o áudio **nunca** é normalizado, porque re-encode com ganho achataria a dinâmica. O tocador aplica o ganho.
+- Garantias executáveis: `backend/tests/Unit/qualidadeFaixa.test.ts` (piso, plural, acento, faixa curta pedida) e os casos de vinheta em `backend/tests/Unit/exactMatchEngine.test.ts`.
+- Limite honesto: o piso só vale quando a duração é conhecida (Openverse em ms, Archive em `length`); em link direto sem duração, quem decide é a validação do arquivo no download e o teste de compatibilidade quando a identidade traz duração. Não existe detector de vinheta por análise de áudio — inventar um seria suposição, não medida.
+
 ## Schema do Banco de Dados
 
 O schema é definitivo e não deve ser alterado sem justificativa técnica documentada.
@@ -299,6 +311,7 @@ npx eas-cli build --platform android --profile preview
 - **Cover Art Archive** - Capas oficiais associadas ao MusicBrainz
 - **Discogs** - Catálogo com detalhes de formatos físicos e variações
 - **Internet Archive** - Acervo aberto com áudio; descoberta via APIs públicas do archive.org, sem chave e sem login (Regra 3)
+- **Openverse** - Acervo aberto global de áudio Creative Commons (`api.openverse.org/v1/audio/`), **sem chave e sem login**. Indexa Jamendo (faixa inteira), Wikimedia Commons (arquivo inteiro) e Freesound (só prévia, descartada pela Regra 10). Limite anônimo medido: 100 requisições/min e 1.000/dia
 - **AudD** - Serviço de identificação de música por áudio (reconhecimento sonoro). Exige credencial de desenvolvedor; a chave fica **apenas** no backend
 
 ### Estrutura de Integração
@@ -313,11 +326,14 @@ backend/src/services/
 │   ├── webAudio.ts               # guard anti-SSRF + lista negra (Regra 3)
 │   ├── sourceOrchestrator.ts     # busca em paralelo, exact match, ranking
 │   ├── exactMatchEngine.ts
+│   ├── qualidadeFaixa.ts          # Regra 10 — piso de duração + marcador de vinheta
 │   ├── tagWriter.ts                # etiquetas oficiais + capa oficial embutidas no arquivo
 │   ├── loudness.ts                 # ITU-R BS.1770 medido no arquivo → etiquetas ReplayGain/R128
 │   ├── sourceRanker.ts
 │   └── providers/
 │       ├── internetArchiveProvider.ts
+│       ├── openverseProvider.ts    # acervo CC global sem chave (Jamendo/Wikimedia)
+│       ├── jamendoProvider.ts      # exige JAMENDO_CLIENT_ID do dono
 │       ├── genericWebProvider.ts
 │       └── directLinkProvider.ts
 ├── cache/
@@ -368,6 +384,9 @@ mobile/tests/reconhecimento.test.ts       # testes do contrato puro (node:test)
 ### Descoberta de Áudio em Sites Abertos
 - `SourceOrchestrator` consulta os provedores em paralelo e só aceita candidato com classificação `EXACT_MATCH` (pontuação ≥ 90 no `ExactMatchEngine`).
 - `InternetArchiveProvider` usa três consultas Lucene progressivas no `advancedsearch.php` (artista+título em qualquer campo, artista+título restrito ao creator, artista — no **creator ou no título** do item), com parada antecipada quando já há fonte forte; metadados têm cache em memória de 30 min (100 itens) e o orçamento total da busca é de 28s.
+- **`OpenverseProvider` é o acervo global sem credencial do dono** — `api.openverse.org/v1/audio/` responde sem chave e sem login; limite anônimo medido nos cabeçalhos em 30/11/2026: **100 req/min e 1.000 req/dia** (o ritmo interno de 1 req/s e o cache de descoberta mantêm o consumo dentro disso). Os resultados reais entregam **arquivo inteiro** com `206 Partial Content`: Jamendo (MP3 VBR, ex.: 231 s / 20,2 MB), Wikimedia Commons (ogg/flac). O Freesound aparece só como prévia (`-hq.mp3`) e é descartado (Regra 10).
+- **A consulta do Openverse é por título, com recuo** — medido em 30/11/2026: o `q` exige **todas** as palavras (é um AND), então `"Daniel Bautista Moonlight Sonata"` devolvia **0** contra **16** de `"Moonlight Sonata"`, e `"Bohemian Rhapsody"` devolve **0** (não há cópia CC). `consultasDeTitulo` tenta o título inteiro e só então o título sem parênteses e uma versão de quatro palavras; o parâmetro `creator` foi testado e a API **o ignora**. O filtro `category=music` também foi retirado da consulta: ele escondia o Wikimedia Commons, cujos itens não declaram categoria — a categoria só é usada para **descartar** o que vem declarado fora de música.
+- **Resultado real do Openverse, com exact match** — `Daniel Bautista — Moonlight Sonata`: 20 resultados, 17 músicas inteiras, **1 EXACT_MATCH com 100,0** (318 s); `Mansur Samba Trio — Samba Simples`: **1 EXACT_MATCH 100,0** (250 s). O teste de integração do resolver (release fictícia, `id=0`, sem gravar nada) rodou os **5 provedores**, recebeu **18 candidatos**, teve **2 exact matches** e escolheu em **5,5 s**; o Openverse respondeu em **252 ms**. Quando não há cópia CC da faixa, ele devolve zero — e isso é resposta, não invenção.
 - **Qual item abrir é escolhido pela afinidade, não pela ordem da API** — `pontuarDocumento`/`ordenarPorAfantidade` ordenam os documentos por título, criador e identificador (campos que **já vêm** na resposta da busca; escolher custa zero requisições). Motivo medido em 26/10/2026: a consulta por "Skank" devolve 20 itens dominados por homônimos ("Mournful Skank", "Zarbsong") e os discos `Skank - O Samba Poconé (CD)` / `Skank - Calango (1994)` caem nas posições 15 e 16; abrindo só os primeiros, a faixa voltava como "sem fonte". A faixa pedida é comparada **sem espaços**, porque o upload cola as palavras (`obeijo-e-a-reza` declara "O Beijo e a Reza"). Efeito: "Skank — Saideira" e "Skank — Vou Deixar" saíram de **0** para **1 candidato** cada.
 - **Crédito em lista não é artista diferente** — `ExactMatchEngine.separarCreditos` divide por `&`, `feat.`, `vs.`, `x`, vírgula, `+`, `;` e `/`; o artista pedido aparecer entre os creditados vale igualdade. Dois casos medidos: "Major Lazer & DJ Snake - Lean On" (154 versões presas em PROBABLE_MATCH 84,3) e o `creator` do archive.org unido com ponto-e-vírgula — **"Skank;Skank"** dava 50% de artista e a faixa morria em 82,5 depois de o arquivo já ter sido encontrado (agora 100 / EXACT_MATCH).
 - **O nome do arquivo manda na variante** — em `escolherIdentidade`, se o próprio nome do arquivo declara uma variante que a release não pede (`(Intro Te`, `(Live)`), o candidato é descartado antes de a etiqueta de título do upload ter peso; "intro" e "outro" são marcadores de variante, e uma música que realmente se chama "Intro" continua aceita. Medido em 23/10/2026 com Nirvana: o arquivo de introdução do show pontuava 100; agora o item escolhido é `06 Smells Like Teen Spirit.mp3`.
@@ -442,7 +461,7 @@ APP_URL_DOWNLOAD=https://github.com/claytonmarcelo/Music-Galaxy/releases/latest
 APP_NOTAS_ATUALIZACAO=
 APP_ATUALIZACAO_OBRIGATORIA=false
 ```
-O Internet Archive não exige chave nem configuração adicional.
+O Internet Archive e o Openverse não exigem chave nem configuração adicional. O Jamendo continua ativado somente com `JAMENDO_CLIENT_ID` do dono — e o Openverse já entrega as faixas do Jamendo sem essa chave.
 
 ### Busca de Atualização do Aplicativo
 - **O servidor publica, o aplicativo confere** — `backend/src/services/appVersion.ts` lê o ambiente e devolve a versão em `GET /api/app/versao`. Publicar uma versão nova é editar o `.env`: nem o backend nem o aplicativo precisam ser recompilados.

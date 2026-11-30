@@ -2,6 +2,7 @@
 // Determina se um candidato realmente corresponde à música solicitada
 
 import { AudioIdentity, AudioCandidate, MatchClassification, CandidateScore } from './types';
+import { duracaoIndicaVinheta, temMarcadorDeVinheta } from './qualidadeFaixa';
 
 export class ExactMatchEngine {
   // Pontuação mínima para EXACT_MATCH
@@ -312,6 +313,17 @@ export class ExactMatchEngine {
         titleLower.includes('snippet') ||
         titleLower.includes('trailer')) {
       reasons.push('Indicador de preview/sample no título');
+    }
+
+    // Regra 6: música inteira, sem vinheta (Regra 10). O marcador é procurado
+    // no que sobra do título (campo `version` + sobra), para o nome do artista
+    // não ser confundido com marcador. A duração curta só rejeita quando a
+    // faixa pedida não é curta por si — um punk de 30 s continua legítimo.
+    if (temMarcadorDeVinheta(this.evidenciaDeVersao(identity, candidate))) {
+      reasons.push('Indicador de vinheta/conteúdo extra no título');
+    }
+    if (duracaoIndicaVinheta(candidate.duration, identity.duration)) {
+      reasons.push(`Faixa curta demais (${candidate.duration}s) — provável vinheta`);
     }
 
     if (reasons.length > 0) {

@@ -224,3 +224,72 @@ test('aceita o crédito repetido que o Archive junta com ponto-e-vírgula', () =
   assert.equal(resultado.classification, MatchClassification.EXACT_MATCH);
   assert.ok(resultado.score >= 90, `pontuação insuficiente: ${resultado.score}`);
 });
+
+// --- Regra 10: música inteira, sem vinheta --------------------------------
+// "O projeto deve ter musicas inteiras, sem vinhetas..." O corte mede conteúdo
+// incompleto (vinheta/prévia), nunca estilo musical (Regra 9).
+
+test('rejeita faixa curta demais como provável vinheta', () => {
+  const resultado = motor.scoreCandidate(
+    identidadeOriginal,
+    candidato({ duration: 12 })
+  );
+
+  assert.equal(resultado.classification, MatchClassification.REJECTED);
+  assert.match(resultado.reasons.join(' '), /vinheta/i);
+});
+
+test('aceita faixa a partir do piso de música inteira', () => {
+  const resultado = motor.scoreCandidate(
+    identidadeOriginal,
+    candidato({ duration: 30 })
+  );
+
+  assert.equal(resultado.classification, MatchClassification.EXACT_MATCH);
+});
+
+test('não corta a faixa curta quando a própria música pedida é curta', () => {
+  const identidade: AudioIdentity = { artist: 'Napalm Death', title: 'You Suffer', duration: 12 };
+
+  const resultado = motor.scoreCandidate(identidade, candidato({
+    artist: 'Napalm Death',
+    title: 'You Suffer',
+    duration: 12,
+  }));
+
+  assert.equal(resultado.classification, MatchClassification.EXACT_MATCH);
+});
+
+test('não confunde uma música chamada Jingle Bells com vinheta', () => {
+  const identidade: AudioIdentity = { artist: 'Frank Sinatra', title: 'Jingle Bells' };
+
+  const resultado = motor.scoreCandidate(identidade, candidato({
+    artist: 'Frank Sinatra',
+    title: 'Jingle Bells',
+    duration: 150,
+  }));
+
+  assert.equal(resultado.classification, MatchClassification.EXACT_MATCH);
+});
+
+test('rejeita quando a sobra do título anuncia jingle ou vinheta', () => {
+  const resultado = motor.scoreCandidate(
+    identidadeOriginal,
+    candidato({ title: 'One More Time (Jingle da Rádio)', duration: 120 })
+  );
+
+  assert.equal(resultado.classification, MatchClassification.REJECTED);
+  assert.match(resultado.reasons.join(' '), /vinheta/i);
+});
+
+test('não confunde o artista Sting com marcador de vinheta', () => {
+  const identidade: AudioIdentity = { artist: 'Sting', title: 'Fields of Gold' };
+
+  const resultado = motor.scoreCandidate(identidade, candidato({
+    artist: 'Sting',
+    title: 'Fields of Gold',
+    duration: 220,
+  }));
+
+  assert.equal(resultado.classification, MatchClassification.EXACT_MATCH);
+});

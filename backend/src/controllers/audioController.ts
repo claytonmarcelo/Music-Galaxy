@@ -32,6 +32,7 @@ import { DirectLinkProvider } from '../services/audioSource/providers/directLink
 import { GenericWebProvider } from '../services/audioSource/providers/genericWebProvider';
 import { InternetArchiveProvider } from '../services/audioSource/providers/internetArchiveProvider';
 import { JamendoProvider } from '../services/audioSource/providers/jamendoProvider';
+import { OpenverseProvider } from '../services/audioSource/providers/openverseProvider';
 import { AudioIdentity } from '../services/audioSource/types';
 import { gravarEtiquetas, EtiquetasAudio } from '../services/audioSource/tagWriter';
 import { medirLoudness, calcularEtiquetasDeGanho } from '../services/audioSource/loudness';
@@ -42,15 +43,19 @@ const directLinkProvider = new DirectLinkProvider();
 const genericWebProvider = new GenericWebProvider();
 const internetArchiveProvider = new InternetArchiveProvider();
 const jamendoProvider = new JamendoProvider();
+// Openverse é o acervo global sem chave (Jamendo + Wikimedia + outros CC).
+const openverseProvider = new OpenverseProvider();
 
 // Único orquestrador de áudio do sistema (não existe mais fallback paralelo).
 const sourceOrchestrator = new SourceOrchestrator({
   enableParallelSearch: true,
-  maxConcurrentProviders: 4,
+  // Um worker por provedor: os cinco rodam juntos, sem fila de segunda rodada.
+  maxConcurrentProviders: 5,
   requireExactMatch: true,
   enableFallback: true,
 });
 sourceOrchestrator.registerProvider(internetArchiveProvider);
+sourceOrchestrator.registerProvider(openverseProvider);
 sourceOrchestrator.registerProvider(jamendoProvider);
 sourceOrchestrator.registerProvider(genericWebProvider);
 sourceOrchestrator.registerProvider(directLinkProvider);
