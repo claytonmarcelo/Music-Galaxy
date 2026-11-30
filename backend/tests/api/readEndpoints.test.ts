@@ -201,9 +201,17 @@ async function obterJson<T>(caminho: string): Promise<{ status: number; corpo: T
 }
 
 async function postarJson<T>(caminho: string, dados: unknown): Promise<{ status: number; corpo: T }> {
+  // Rotas administrativas exigem a chave quando ela está configurada. O teste
+  // precisa funcionar nos dois casos: sem chave (desenvolvimento) e com chave
+  // (produção, como verificado em 29/11/2026). Sem isso, o guard respondia 401
+  // e o teste do guard anti-SSRF achava que a validação da URL tinha falhado.
+  const chaveAdmin = process.env['ADMIN_API_KEY'];
+  const cabecalhos: Record<string, string> = { 'Content-Type': 'application/json' };
+  if (chaveAdmin) cabecalhos['X-Admin-Key'] = chaveAdmin;
+
   const resposta = await fetch(`${baseUrl}${caminho}`, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: cabecalhos,
     body: JSON.stringify(dados),
   });
   const corpo = (await resposta.json()) as T;
