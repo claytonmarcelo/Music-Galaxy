@@ -442,6 +442,7 @@ O Internet Archive não exige chave nem configuração adicional. O endereço da
 - `q` (obrigatório) — Termo de busca
 - `limit` (opcional) — Limite de resultados (padrão: 50, máximo: 100)
 - `offset` (opcional) — Offset para paginação (padrão: 0)
+- `leve=1` (opcional) — Consulta só o banco local, sem ingestão nem escrita; é o caminho da atualização automática da tela e está isento do limite geral de requisições
 
 **Resposta:** somente versões com fonte de áudio já resolvida (Regra 7). O filtro é aplicado no SQL antes da paginação; `pendentes_audio` informa quantas versões ainda aguardam descoberta em segundo plano. A busca também dispara a ingestão das fontes externas quando o banco local não tem o termo.
 
@@ -453,7 +454,9 @@ O Internet Archive não exige chave nem configuração adicional. O endereço da
     "total": 100,
     "page": 1,
     "per_page": 50,
-    "pendentes_audio": 12
+    "pendentes_audio": 12,
+    "ingestao_em_curso": false,
+    "fontes_indisponiveis": false
   }
 }
 ```
@@ -465,7 +468,7 @@ curl "http://localhost:3001/api/search?q=daft%20punk&limit=10"
 
 #### `POST /api/search/ingest`
 
-Endpoint administrativo/interno, fora do fluxo normal do app. Serve apenas para forçar resincronização manual de um termo. Uso interno apenas, até existir camada de autenticação.
+Endpoint administrativo/interno, fora do fluxo normal do app. Serve apenas para forçar resincronização manual de um termo. Protegido por `ADMIN_API_KEY` em produção (`Authorization: Bearer <chave>` ou `X-Admin-Key`); sem chave configurada, fica livre apenas em desenvolvimento.
 
 **Corpo da requisição:**
 ```json
@@ -492,8 +495,11 @@ Versões recentes que já têm áudio.
 #### `GET /api/release-types`
 Lista o catálogo de tipos de versão disponíveis (99 tipos, incluindo CD e DVD).
 
-#### `GET /api/artists`
-Lista e busca artistas cadastrados.
+#### `GET /api/artists/:id`
+Detalhes de um artista ou banda, pelo nome oficial publicado pela fonte.
+
+#### `GET /api/artists/:id/works`
+Obras cadastradas para esse artista.
 
 ### Áudio (Regra 3)
 
@@ -520,6 +526,9 @@ Identifica a música de um trecho de áudio. Corpo: `{ "audio_base64": "<base64>
 - O áudio vive só na memória do processo: não é gravado em disco, no MariaDB nem em log, e é apagado do aparelho logo após a análise.
 
 ### Sistema
+
+#### `GET /`
+Versão da API e lista dos 19 endpoints implementados. Essa vitrine é conferida por teste de integração para não ficar desatualizada em relação às rotas registradas.
 
 #### `GET /health`
 Health check da API.

@@ -188,13 +188,25 @@ export function criarApp(): Express {
       name: 'Music Galaxy API',
       version: '1.0.0',
       description: 'API de busca musical com precisão de dados',
+      // Este mapa é a vitrine da API: tem que refletir as rotas realmente
+      // registradas em routes/index.ts. Ficou sete rotas atrasado (stream,
+      // download, fonte de áudio, artistas, obra por década e versões recentes)
+      // até 29/11/2026. O teste de integração confere a lista completa.
       endpoints: {
         busca:          'GET /api/search?q={termo}',
+        buscaLeve:      'GET /api/search?q={termo}&leve=1',
         ingestao:       'POST /api/search/ingest',
         work:           'GET /api/works/:id',
         workReleases:   'GET /api/works/:id/releases',
+        worksByDecade:  'GET /api/works/by-decade/{decade}',
+        artist:         'GET /api/artists/:id',
+        artistWorks:    'GET /api/artists/:id/works',
         release:        'GET /api/releases/:id',
+        releasesByDate: 'GET /api/releases/by-date',
         releaseTypes:   'GET /api/release-types',
+        stream:         'GET /api/releases/:id/stream',
+        download:       'GET /api/releases/:id/download?format=mp3|flac',
+        audioSource:    'POST /api/releases/:id/audio-source',
         stats:          'GET /api/stats',
         reconhecer:     'POST /api/recognize',
         versaoApp:      'GET /api/app/versao',

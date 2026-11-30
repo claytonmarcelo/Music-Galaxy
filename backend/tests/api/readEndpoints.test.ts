@@ -235,6 +235,45 @@ test('GET /health responde sem consultar o banco', async () => {
   assert.ok(!Number.isNaN(Date.parse(corpo.timestamp)));
 });
 
+test('GET / publica todos os endpoints realmente registrados', async () => {
+  const { status, corpo } = await obterJson<{
+    name: string;
+    version: string;
+    endpoints: Record<string, string>;
+  }>('/');
+
+  // A vitrine da API ficou sete rotas atrasado em 29/11/2026. Esta lista é
+  // conferida contra a resposta para ela não voltar a mentir sobre o que existe.
+  const esperados = [
+    'GET /api/search?q={termo}',
+    'GET /api/search?q={termo}&leve=1',
+    'POST /api/search/ingest',
+    'GET /api/works/:id',
+    'GET /api/works/:id/releases',
+    'GET /api/works/by-decade/{decade}',
+    'GET /api/artists/:id',
+    'GET /api/artists/:id/works',
+    'GET /api/releases/:id',
+    'GET /api/releases/by-date',
+    'GET /api/release-types',
+    'GET /api/releases/:id/stream',
+    'GET /api/releases/:id/download?format=mp3|flac',
+    'POST /api/releases/:id/audio-source',
+    'GET /api/stats',
+    'POST /api/recognize',
+    'GET /api/app/versao',
+    'GET /health',
+    'GET /health/ready',
+  ];
+
+  assert.equal(status, 200);
+  assert.equal(corpo.name, 'Music Galaxy API');
+  const publicados = Object.values(corpo.endpoints);
+  for (const rota of esperados) {
+    assert.ok(publicados.includes(rota), `endpoint não publicado na raiz: ${rota}`);
+  }
+});
+
 test('GET /api/release-types devolve o catálogo completo com o total correto', async () => {
   const totalBanco = await contar('SELECT COUNT(*) AS total FROM release_types');
   const { status, corpo } = await obterJson<RespostaTipos>('/api/release-types');
