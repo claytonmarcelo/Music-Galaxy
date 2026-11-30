@@ -62,6 +62,11 @@ export class MusicBrainzAdapter implements AdapterFonteExterna {
 
   // Busca recordings no MusicBrainz pelo termo de pesquisa.
   // Para cada recording retorna todos os releases associados.
+  //
+  // Regra 9: nenhum gênero/estilo é filtrado. O termo digitado é a única coisa
+  // que estreita a busca — sertanejo, funk, gospel, ópera, k-pop, death metal
+  // passam pelo mesmo caminho. O `type=album|single|ep` da discografia é tipo
+  // de lançamento (Regra 6), não estilo musical.
   async buscarPorTermo(termo: string): Promise<DadosReleaseExterno[]> {
     emitirEvento('INGESTION_STARTED', { fonte: this.nomeFonte, termo });
 

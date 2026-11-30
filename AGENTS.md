@@ -126,6 +126,14 @@ musicgalaxy/
 - O `label` do Discogs perde o numeral de desambiguação do próprio catálogo ("Virgin (2)" → "Virgin"), que não faz parte do nome oficial da gravadora.
 - Nenhuma limpeza de dados legados é feita sem autorização do dono; a correção vale para tudo que for ingerido a partir de agora.
 
+### Regra 9 — Todo Tipo de Música, Independentemente do Estilo
+- "O projeto deve buscar todo tipo de musica independente do estilo musical é regra."
+- Não existe filtro, lista de permitidos nem coluna de gênero em lugar nenhum: nem na ingestão (`musicBrainzAdapter.ts`, `discogsAdapter.ts`), nem na busca SQL (`searchController.ts`), nem no catálogo, nem no aplicativo. O termo digitado é a única coisa que estreita a busca.
+- `montarQuery` (`musicBrainzAdapter.ts`) remove os operadores Lucene e procura cada palavra em `recording`, `artist` e `release`; um termo como `tag:gospel` vira as palavras comuns `tag` e `gospel`, nunca um campo de filtro. O Discogs usa `type=release` (tipo de recurso do catálogo: release × master × artist), que não é gênero.
+- O `type=album|single|ep` da discografia por artista é **tipo de lançamento** (Regra 6), não estilo: nada de "só rock", "só pop" ou "só música brasileira". Sertanejo, funk, gospel, ópera, k-pop, forró, death metal, choro e qualquer outro estilo seguem o mesmo pipeline.
+- Garantia executável: `backend/tests/Unit/estilosMusicais.test.ts` captura as URLs reais de MusicBrainz e Discogs e falha se aparecer `tag:`, `genre:`, `style:` ou parâmetro equivalente. O teste roda em `npm run test`.
+- Limite honesto: a regra é sobre **não restringir por estilo**. O que aparece no aplicativo depende de existir áudio em site aberto (Regra 3) e de a fonte oficial responder (Regra 7) — ausência de cobertura não autoriza inventar resultado nem filtrar estilo.
+
 ## Schema do Banco de Dados
 
 O schema é definitivo e não deve ser alterado sem justificativa técnica documentada.
@@ -203,7 +211,7 @@ Para decisões técnicas não cobertas neste documento:
 
 ### Exceções que Requerem Confirmação Humana
 1. **Mudança na porta 3307 do MariaDB** - Nunca alterar sem autorização explícita
-2. **Flexibilização das Regras 1, 2, 3, 4, 5, 6 ou 7** - Nunca flexibilizar sem autorização explícita
+2. **Flexibilização das Regras 1 a 9** - Nunca flexibilizar sem autorização explícita
 
 ### Avisos e modais globais
 - O aviso (`ToastNotificacao`) e o modal (`ModalPersonalizado`) são montados por `mobile/src/components/ModalGlobalContainer.tsx`, que fica na raiz do `ModalProvider`

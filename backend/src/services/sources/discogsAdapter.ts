@@ -68,7 +68,9 @@ export class DiscogsAdapter implements AdapterFonteExterna {
     // Aguarda liberação pelo rate limiter
     await agendarChamada(this.nomeFonte);
 
-    // Discogs não tem endpoint de recording — busca diretamente por releases
+    // Discogs não tem endpoint de recording — busca diretamente por releases.
+    // Regra 9: nenhum filtro de gênero/estilo. `type=release` é o tipo de
+    // recurso do Discogs (release × master × artist), não estilo musical.
     let url = `${BASE_URL}/database/search?q=${encodeURIComponent(termo)}&type=release&per_page=50`;
     if (this.token) {
       url += `&token=${this.token}`;
