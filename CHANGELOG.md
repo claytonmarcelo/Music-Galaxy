@@ -15,6 +15,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Infraestrutura enxuta**: Docker com apenas MariaDB, segredos vindos do ambiente, `.dockerignore` impedindo `.env`/`node_modules`/código nativo no build.
 - **Jamendo sem número inventado**: provider opcional só com `JAMENDO_CLIENT_ID`, faixas sem `audiodownload_allowed` descartadas e `mp32` tratado como VBR; a taxa real é lida do arquivo. Dependências mortas `pino`/`pino-http` removidas.
 - **Nome de arquivo legível no download**: `montarContentDisposition` substitui `encodeURIComponent` no cabeçalho; `filename` mantém espaços e `filename*` (RFC 5987) preserva acentos. Medido: `filename="Queen - A Night at the Opera - Bohemian Rhapsody.mp3"`.
+- **Fila de áudio sem loop infinito**: cada `leve=1` reenfileirava as mesmas versões sem fonte; agora cada release tentada fica 30 minutos fora da fila (o mesmo intervalo do cache negativo), sem apagar nada do banco. Regra pura `tentativaExpirou` com 3 testes novos; suíte em 128/128.
 - **Catálogo real ingerido por busca**: 2 artistas, 76 obras, 162 versões, 104 com áudio do Internet Archive e 26 com capa oficial do Cover Art Archive em https. 58 versões seguem sem candidato `EXACT_MATCH` em sites abertos e não aparecem no aplicativo (Regra 7). Nenhuma identidade visual foi alterada.
 
 ### Fixed (Busca que não acha parou de mentir: fonte indisponível deixou de ser "nenhuma versão" — 26/10/2026)

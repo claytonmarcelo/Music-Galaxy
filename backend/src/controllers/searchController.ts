@@ -43,6 +43,31 @@ interface ItemFilaResolucao {
 const filaResolucao: ItemFilaResolucao[] = [];
 let processandoFila = false;
 
+// Uma versão que já foi tentada e não achou fonte exata volta a ser tentada
+// no mínimo depois deste intervalo — o mesmo do cache negativo do
+// SourceOrchestrator. Sem ele, cada atualização leve da tela (10 em 10 s)
+// reenfileirava as mesmas dezenas de versões sem fonte: o log registrava
+// centenas de tentativas seguidas das mesmas faixas e a fila nunca esvaziava
+// (medido em 29/11/2026 com o termo "Queen": 58 pendentes reprocessadas sem
+// parar). A busca continua podendo encontrar a fonte depois, quando aquele
+// cache expirar ou o servidor reiniciar — nada é descartado do banco.
+const INTERVALO_RETENTATIVA_RESOLUCAO = 30 * 60 * 1000;
+const ultimasTentativas = new Map<number, number>();
+
+// Função pura para a regra do intervalo — testada sem banco e sem relógio real.
+export function tentativaExpirou(ultima: number | undefined, agora: number): boolean {
+  return ultima === undefined || agora - ultima >= INTERVALO_RETENTATIVA_RESOLUCAO;
+}
+
+function podeTentarResolver(id: number): boolean {
+  const ultima = ultimasTentativas.get(id);
+  if (tentativaExpirou(ultima, Date.now())) {
+    ultimasTentativas.delete(id);
+    return true;
+  }
+  return false;
+}
+
 // Coloca na fila as releases sem áudio encontradas numa busca.
 // Recebe apenas as que já vêm sem fonte do banco — não é preciso revalidar.
 //
@@ -57,6 +82,7 @@ function enfileirarResolucoes(releases: ItemFilaResolucao[]): void {
   for (const r of releases) {
     if (jaNoLote.has(r.id)) continue;
     if (filaResolucao.some((item) => item.id === r.id)) continue;
+    if (!podeTentarResolver(r.id)) continue;
 
     jaNoLote.add(r.id);
     novas.push({
@@ -108,6 +134,10 @@ async function processarFilaResolucao(): Promise<void> {
           `[SEARCH] Falha ao resolver áudio da release ${item.id}:`,
           erro instanceof Error ? erro.message : erro
         );
+      } finally {
+        // Registra a tentativa mesmo quando não houve fonte: é isso que impede
+        // a próxima atualização leve de recolocar a mesma faixa na fila.
+        ultimasTentativas.set(item.id, Date.now());
       }
       // Espaçamento para respeitar as fontes abertas consultadas
       await new Promise((resolve) => setTimeout(resolve, INTERVALO_ENTRE_RESOLUCOES));
