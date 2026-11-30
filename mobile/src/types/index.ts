@@ -179,6 +179,12 @@ export interface RecognitionResult {
   releaseYear?: number;
   provider?: string;
   confidence?: number;
+  /**
+   * Verdadeiro quando a identificação usou o token público de demonstração
+   * do serviço (cota de teste, sem garantia de uso contínuo). O aplicativo
+   * mostra um aviso discreto para o usuário saber a origem do resultado.
+   */
+  demo?: boolean;
 }
 
 export interface RespostaReconhecimento {

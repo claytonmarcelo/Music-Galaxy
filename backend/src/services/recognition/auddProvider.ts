@@ -5,9 +5,11 @@
 //   - credencial no campo de formulário `api_token` (o campo `token` é ignorado)
 //   - o áudio vai no campo `file` (binário) ou no corpo binário puro
 //   - a resposta traz `status` ("success"/"error") e, no sucesso, `result`
-//   - códigos de erro: 900 credencial inválida, 600 campo `file` inválido,
-//     300 sem correspondência, 400 arquivo grande demais, 500 áudio inválido,
-//     700 nenhum arquivo enviado
+//   - "sem correspondência" NÃO é erro: chega como status "success" com
+//     `result` nulo/vazio. Os códigos de erro documentados em 2026 são:
+//     900 credencial inválida, 300 falha de impressão digital, 400 arquivo
+//     grande demais, 500 áudio inválido, 700 nenhum arquivo enviado e
+//     901 cota atingida (no token de demonstração, limite compartilhado).
 //
 // A credencial vive apenas no backend (variável de ambiente AUDD_TOKEN).
 // Ela nunca é devolvida ao aplicativo nem registrada em log.
@@ -24,6 +26,13 @@ const TIMEOUT_MS = 20000;
 
 // Limite de tamanho da resposta (o serviço devolve JSON pequeno).
 const TAMANHO_MAX_RESPOSTA = 512 * 1024;
+
+// Token de demonstração publicado na própria documentação do AudD e usado
+// no exemplo oficial de chamada. Serve para experimentar a identificação
+// sem cadastro; a cota é limitada e não é publicada pelo fornecedor, por
+// isso o modo é informado na resposta (`demo`) e o limite tem mensagem
+// própria. Para uso contínuo, o token pessoal vai em AUDD_TOKEN.
+export const TOKEN_DEMONSTRACAO_AUDD = 'test';
 
 // Tipo MIME enviado para cada formato suportado.
 // A lista de formatos aceitos é a mesma do validador (`audioPayload.ts`):
@@ -56,11 +65,87 @@ interface RespostaAudD {
   };
 }
 
-/** Erros do serviço externo que significam "não há correspondência". */
-const CODIGO_SEM_CORRESPONDENCIA = 300;
-
-/** Erros do serviço externo que significam "credencial inválida". */
+/** Credencial inválida (o documento atual do AudD traz o mesmo código). */
 const CODIGO_CREDENCIAL_INVALIDA = 900;
+
+/** Cota do token (no modo de demonstração, o limite compartilhado). */
+const CODIGO_LIMITE_ATINGIDO = 901;
+
+/** Nenhum arquivo recebido pelo serviço. */
+const CODIGO_SEM_ARQUIVO = 700;
+
+/**
+ * Traduz os códigos de erro documentados pelo AudD em erros de negócio.
+ *
+ * A documentação de 2026 mudou o significado do código 300: antes era
+ * "sem correspondência"; hoje é falha de impressão digital (áudio pequeno
+ * demais ou inferência indisponível). Tratar 300 como "não achei" esconderia
+ * uma falha do serviço atrás de uma resposta honesta que não houve — por
+ * isso ele agora sobe como erro. "Sem correspondência" chega como
+ * `status: "success"` com `result` nulo, que é o caminho real.
+ */
+export function traduzirErroAudD(
+  codigo: number | undefined,
+  demonstracao: boolean
+): RecognitionError {
+  if (codigo === CODIGO_CREDENCIAL_INVALIDA) {
+    // A mensagem original do serviço pode citar a credencial: ela não é
+    // repassada ao aplicativo nem registrada.
+    return new RecognitionError(
+      'provider_error',
+      'O serviço de reconhecimento está indisponível. A credencial configurada no servidor não é válida.',
+      503
+    );
+  }
+
+  if (codigo === CODIGO_LIMITE_ATINGIDO) {
+    return new RecognitionError(
+      'provider_error',
+      demonstracao
+        ? 'O limite do modo de demonstração do reconhecimento foi atingido. Configure uma credencial AudD no servidor para continuar identificando músicas.'
+        : 'O limite de identificações do serviço de reconhecimento foi atingido. Tente novamente mais tarde.',
+      429
+    );
+  }
+
+  if (codigo === 300) {
+    return new RecognitionError(
+      'provider_error',
+      'O serviço de reconhecimento não conseguiu analisar o áudio. Grave um trecho um pouco mais longo e tente de novo.',
+      502
+    );
+  }
+
+  if (codigo === 400) {
+    return new RecognitionError(
+      'provider_error',
+      'A amostra de áudio é grande demais para o serviço de reconhecimento.',
+      413
+    );
+  }
+
+  if (codigo === 500) {
+    return new RecognitionError(
+      'provider_error',
+      'O serviço de reconhecimento não conseguiu analisar o áudio enviado.',
+      502
+    );
+  }
+
+  if (codigo === CODIGO_SEM_ARQUIVO) {
+    return new RecognitionError(
+      'provider_error',
+      'O serviço de reconhecimento não recebeu o áudio. Tente gravar novamente.',
+      502
+    );
+  }
+
+  return new RecognitionError(
+    'provider_error',
+    'O serviço de reconhecimento não respondeu como esperado.',
+    502
+  );
+}
 
 /**
  * Extrai o ano de lançamento de uma data no formato "AAAA-MM-DD"
@@ -143,6 +228,11 @@ export class AudDProvider {
     return this.token.trim().length > 0;
   }
 
+  /** Verdadeiro quando a credencial é o token público de demonstração. */
+  public get modoDemonstracao(): boolean {
+    return this.token.trim() === TOKEN_DEMONSTRACAO_AUDD;
+  }
+
   /**
    * Envia a amostra ao serviço externo e devolve o resultado normalizado.
    *
@@ -197,46 +287,12 @@ export class AudDProvider {
   /** Converte a resposta do serviço em resultado ou erro de negócio. */
   private tratarResposta(resposta: RespostaAudD): RecognitionResult {
     if (resposta.status === 'success') {
+      // Sem `result` (ou com lista vazia) o serviço analisou o áudio e não
+      // encontrou correspondência — é resposta, não falha.
       return normalizarRespostaAudD(resposta);
     }
 
-    const codigo = resposta.error?.error_code;
-
-    if (codigo === CODIGO_SEM_CORRESPONDENCIA) {
-      return { status: 'no_match', provider: this.nome };
-    }
-
-    if (codigo === CODIGO_CREDENCIAL_INVALIDA) {
-      // A mensagem original do serviço pode citar a credencial: ela não é
-      // repassada ao aplicativo nem registrada.
-      throw new RecognitionError(
-        'provider_error',
-        'O serviço de reconhecimento está indisponível. A credencial configurada no servidor não é válida.',
-        503
-      );
-    }
-
-    if (codigo === 400) {
-      throw new RecognitionError(
-        'provider_error',
-        'A amostra de áudio é grande demais para o serviço de reconhecimento.',
-        413
-      );
-    }
-
-    if (codigo === 500) {
-      throw new RecognitionError(
-        'provider_error',
-        'O serviço de reconhecimento não conseguiu analisar o áudio enviado.',
-        502
-      );
-    }
-
-    throw new RecognitionError(
-      'provider_error',
-      'O serviço de reconhecimento não respondeu como esperado.',
-      502
-    );
+    throw traduzirErroAudD(resposta.error?.error_code, this.modoDemonstracao);
   }
 
   /** Converte falha de rede ou tempo esgotado em erro de negócio. */

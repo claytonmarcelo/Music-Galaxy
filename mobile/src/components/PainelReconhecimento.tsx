@@ -2,7 +2,7 @@
 //
 // Aparece logo abaixo do campo de busca quando há uma identificação em
 // andamento ou quando o aplicativo acabou de tentar identificar uma música.
-// Mostra o que está acontecendo (preparando, contagem, gravação, envio) e,
+// Mostra o que está acontecendo (preparando, gravação, envio) e,
 // no fim, o desfecho: a faixa reconhecida ou a ausência de resultado.
 //
 // Regras de honestidade da interface:
@@ -26,17 +26,15 @@ import CustomButton from './CustomButton';
 import { TIMINGS, USE_NATIVE_DRIVER, pulsar } from '../utils/animacoes';
 import { comAlfa } from '../utils/cores';
 import { EstadoReconhecimento } from '../hooks/useReconhecimentoSonoro';
-import { montarTermoBusca } from '../services/reconhecimentoContrato';
 
 interface PainelReconhecimentoProps {
   estado: EstadoReconhecimento;
-  contagem: number;
+  /** Segundos restantes da captura (contagem decrescente). */
+  segundosRestantes: number;
   resultado: RecognitionResult | null;
   mensagemErro: string | null;
   /** Situação normalizada da falha (permissão, microfone, rede, serviço). */
   statusErro?: RecognitionStatus | null;
-  /** Chamado quando o usuário quer pesquisar a faixa reconhecida. */
-  aoPesquisar: (termo: string) => void;
   /** Chamado para tentar a identificação outra vez. */
   aoTentarNovamente: () => void;
   /** Chamado para fechar o painel e liberar o microfone. */
@@ -57,12 +55,6 @@ function descricaoDoEstado(estado: EstadoReconhecimento): {
         titulo: 'Preparando o microfone',
         detalhe: 'Autorize o uso do microfone para identificar a música.',
         icone: 'microfone',
-      };
-    case 'contando':
-      return {
-        titulo: 'Aproxime o aparelho da fonte',
-        detalhe: 'A captura começa em instantes.',
-        icone: 'relogio',
       };
     case 'gravando':
       return {
@@ -158,11 +150,10 @@ const AVISO_ENVIO_AMOSTRA =
 
 export default function PainelReconhecimento({
   estado,
-  contagem,
+  segundosRestantes,
   resultado,
   mensagemErro,
   statusErro,
-  aoPesquisar,
   aoTentarNovamente,
   aoCancelar,
   aoFechar,
@@ -173,7 +164,7 @@ export default function PainelReconhecimento({
   const entrada = useRef(new Animated.Value(0)).current;
 
   const emAndamento =
-    estado === 'preparando' || estado === 'contando' || estado === 'gravando' || estado === 'enviando';
+    estado === 'preparando' || estado === 'gravando' || estado === 'enviando';
 
   const semCorrespondencia = estado === 'concluido' && resultado?.status === 'no_match';
   const comFaixa = estado === 'concluido' && resultado?.status === 'matched';
@@ -199,7 +190,6 @@ export default function PainelReconhecimento({
 
   const descricao = descricaoDoEstado(estado);
   const erro = descricaoDoErro(statusErro, mensagemErro);
-  const termo = montarTermoBusca(resultado);
 
   const corDestaque =
     comErro || semCorrespondencia ? colors.warning : colors.primary;
@@ -250,7 +240,7 @@ export default function PainelReconhecimento({
                 : semCorrespondencia
                   ? 'O trecho capturado não corresponde a nenhuma faixa do catálogo. Nada foi preenchido na busca.'
                   : comFaixa
-                    ? 'Confira abaixo e pesquise a faixa no Music Galaxy.'
+                    ? 'A busca no catálogo já foi feita com os dados da faixa.'
                     : descricao.detalhe}
             </Text>
           </View>
@@ -272,35 +262,25 @@ export default function PainelReconhecimento({
           </View>
         )}
 
-        {/* Contagem regressiva e estado de gravação */}
-        {(estado === 'contando' || estado === 'gravando') && (
+        {/* Estado da gravação — o microfone já está ativo e a contagem
+            mostra quanto falta para o fim da captura. */}
+        {estado === 'gravando' && (
           <View
             style={[
               styles.faixaEstado,
               { backgroundColor: comAlfa(corDestaque, 0.1), borderColor: comAlfa(corDestaque, 0.26) },
             ]}
           >
-            {estado === 'contando' ? (
-              <>
-                <Text style={[styles.contagemNumero, { color: corDestaque }]}>
-                  {contagem}
-                </Text>
-                <Text style={[styles.contagemTexto, { color: colors.textSecondary }]}>
-                  segundos até a captura começar
-                </Text>
-              </>
-            ) : (
-              <>
-                <Animated.View
-                  style={[
-                    styles.pulso,
-                    { borderColor: corDestaque, opacity: pulso },
-                  ]}
-                />
-                <Text style={[styles.contagemTexto, { color: colors.textSecondary }]}>
-                  Capturando o som do ambiente…
-                </Text>
-              </>
+            <Animated.View
+              style={[styles.pulso, { borderColor: corDestaque, opacity: pulso }]}
+            />
+            <Text style={[styles.contagemTexto, { color: colors.textSecondary }]}>
+              Capturando o som do ambiente…
+            </Text>
+            {segundosRestantes > 0 && (
+              <Text style={[styles.contagemSegundos, { color: corDestaque }]}>
+                {segundosRestantes}s
+              </Text>
             )}
           </View>
         )}
@@ -333,20 +313,27 @@ export default function PainelReconhecimento({
           </View>
         )}
 
-        {/* Ações do painel */}
-        <View style={styles.acoes}>
-          {comFaixa && termo.length > 0 && (
-            <View style={styles.botaoAcao}>
-              <CustomButton
-                title="Pesquisar no Music Galaxy"
-                onPress={() => aoPesquisar(termo)}
-                variant="primary"
-                size="small"
-                icone="busca"
-              />
-            </View>
-          )}
+        {/* Modo de demonstração: a identificação usou o token público de
+            teste do serviço, com cota limitada. O usuário é avisado sem
+            esconder o resultado nem inventar confiança. */}
+        {comFaixa && resultado?.demo === true && (
+          <View
+            style={[
+              styles.avisoEnvio,
+              { backgroundColor: comAlfa(colors.warning, 0.1), borderColor: comAlfa(colors.warning, 0.26) },
+            ]}
+          >
+            <Icone nome="info" tamanho={14} cor={colors.warning} />
+            <Text style={[styles.avisoEnvioTexto, { color: colors.textSecondary }]}>
+              Identificado em modo de demonstração, com cota de teste. Para uso contínuo, o
+              servidor precisa de uma credencial própria do serviço de reconhecimento.
+            </Text>
+          </View>
+        )}
 
+        {/* Ações do painel — poucas e claras: repetir a identificação ou
+            fechar. A pesquisa no catálogo já aconteceu sozinha. */}
+        <View style={styles.acoes}>
           {(comErro || semCorrespondencia) && (
             <View style={styles.botaoAcao}>
               <CustomButton
@@ -362,9 +349,9 @@ export default function PainelReconhecimento({
           {comFaixa && (
             <View style={styles.botaoAcao}>
               <CustomButton
-                title="Tentar novamente"
+                title="Identificar outra"
                 onPress={aoTentarNovamente}
-                variant="ghost"
+                variant="secondary"
                 size="small"
                 icone="recarregar"
               />
@@ -430,15 +417,15 @@ const styles = StyleSheet.create({
     borderRadius: 16,
     borderWidth: 1,
   },
-  contagemNumero: {
-    fontSize: 22,
-    fontWeight: '800',
-    minWidth: 22,
-    textAlign: 'center',
-  },
   contagemTexto: {
     fontSize: 12,
     flex: 1,
+  },
+  contagemSegundos: {
+    fontSize: 13,
+    fontWeight: '700',
+    minWidth: 30,
+    textAlign: 'right',
   },
   avisoEnvio: {
     flexDirection: 'row',

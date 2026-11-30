@@ -355,7 +355,7 @@ backend/src/services/
 O lado do aplicativo do reconhecimento sonoro:
 ```
 mobile/src/
-├── hooks/useReconhecimentoSonoro.ts      # captura, contagem, cancelamento, limpeza
+├── hooks/useReconhecimentoSonoro.ts      # captura (12 s, imediata), cancelamento, limpeza
 ├── components/PainelReconhecimento.tsx   # painel de estado e resultado
 └── services/
     ├── reconhecimento.ts                  # transporte (POST /api/recognize)
@@ -410,16 +410,18 @@ mobile/tests/reconhecimento.test.ts       # testes do contrato puro (node:test)
 - Instrumental/remix/live só são usados quando a própria release pede essa versão; lançamentos originais nunca recebem um áudio alternativo.
 
 ### Reconhecimento Sonoro (identificar a música que está tocando)
-- **Fluxo** — o botão de microfone no campo de busca (`mobile/src/screens/BuscaScreen.tsx`) aciona `mobile/src/hooks/useReconhecimentoSonoro.ts`, que grava alguns segundos com `expo-audio`, apaga o arquivo de origem e envia a amostra em base64 para `POST /api/recognize`. O resultado aparece em `mobile/src/components/PainelReconhecimento.tsx`, que oferece "Pesquisar no Music Galaxy" — a busca normal do aplicativo, sem caminho paralelo de áudio.
-- **Contrato** — status possíveis: `matched`, `no_match`, `permission_denied`, `microphone_unavailable`, `network_error`, `provider_error`, `invalid_request`, `cancelled`. O campo `confidence` só aparece quando o provedor entrega uma medida documentada; nenhum metadado é inventado pelo Music Galaxy.
+- **Fluxo — simples como o de um aplicativo de identificação** — o botão de microfone no campo de busca (`mobile/src/screens/BuscaScreen.tsx`) aciona `mobile/src/hooks/useReconhecimentoSonoro.ts`, que **começa a ouvir na hora** (sem contagem prévia), grava **12 segundos**, apaga o arquivo de origem e envia a amostra em base64 para `POST /api/recognize`. Ao identificar, o painel (`mobile/src/components/PainelReconhecimento.tsx`) mostra a faixa e **a busca no catálogo dispara sozinha** com título + artista — o usuário não precisa tocar em mais nada. As ações restantes são "Identificar outra" e "Fechar". O painel exibe a contagem decrescente dos 12 s durante a captura.
+- **Contrato** — status possíveis: `matched`, `no_match`, `permission_denied`, `microphone_unavailable`, `network_error`, `provider_error`, `invalid_request`, `cancelled`. O campo `confidence` só aparece quando o provedor entrega uma medida documentada; nenhum metadado é inventado pelo Music Galaxy. O campo opcional `demo` (ver abaixo) não altera o contrato.
 - **Amostra inválida não é serviço indisponível** — campo ausente, base64 corrompido ou formato não aceito respondem **400** com `data.status = "invalid_request"`; o painel mostra "Amostra de áudio inválida" e não "Serviço indisponível". Antes os dois casos chegavam como `provider_error` e a mensagem culpava o provedor por um pedido fora do contrato. Falha real do provedor (5xx, 429) continua `provider_error`.
 - **Limites da amostra** — base64 de 1 KB a 2 MB, áudio de 2 a 30 segundos, formatos `mp3`, `m4a`, `wav`, `flac`, `ogg`, `webm`, `aac`. A duração é lida do próprio arquivo (`backend/src/services/recognition/duracaoAmostra.ts`): WAV, FLAC e M4A têm leitura exata; MP3 é aproximada; formatos sem duração no cabeçalho (OGG, WebM) usam a janela tolerante de 2 a 45 segundos e nunca são recusados só por estimativa. Amostra inválida é recusada com mensagem em português, e a validação do pedido vem antes da checagem de credencial do provedor.
 - **Privacidade** — a credencial do provedor fica somente no `backend/.env`; ela nunca vai para o aplicativo, para o APK, para o código nativo ou para log. A gravação é temporária, apagada logo após a análise e não é gravada no banco.
 - **O destino da amostra é informado ao usuário** — a tecnologia escolhida (API externa) exige o envio do áudio: o trecho sai do aparelho, vai ao servidor do Music Galaxy e dali ao serviço de reconhecimento. Isso está escrito no painel (durante a captura), no manual do aplicativo e na permissão de microfone do sistema (`microphonePermission` do plugin `expo-audio`). Nada é gravado, nem no aparelho depois da análise, nem no MariaDB, nem em log.
 - **Situações diferenciadas na interface** — o aplicativo produz o status normalizado de cada falha (permissão negada, microfone indisponível, sem conexão, serviço indisponível, cancelamento) e o painel mostra um título específico para cada uma, sempre lembrando que a busca por texto continua funcionando. O contrato puro vive em `mobile/src/services/reconhecimentoContrato.ts`, testado fora do aparelho (`mobile/tests`).
-- **Uma tentativa por vez e cancelamento com desfecho** — tocar no microfone durante uma identificação cancela a anterior (o travamento de reentrada vale da preparação até o fim do envio, e a requisição em voo é abortada). Cancelar durante a contagem, a gravação ou o envio mostra "Identificação cancelada"; depois do desfecho, o botão "Fechar" apenas dispensa o painel (`limparResultado`). Cada tentativa tem um número de geração: contagem, gravação e resposta atrasadas de uma tentativa cancelada são descartadas. O painel e o hook nunca deixam o microfone ativo ao sair da tela, ao ir para segundo plano ou ao cancelar.
+- **Uma tentativa por vez e cancelamento com desfecho** — tocar no microfone durante uma identificação cancela a anterior (o travamento de reentrada vale da preparação até o fim do envio, e a requisição em voo é abortada). Cancelar durante a gravação ou o envio mostra "Identificação cancelada"; depois do desfecho, o botão "Fechar" apenas dispensa o painel (`limparResultado`). Cada tentativa tem um número de geração: gravação e resposta atrasadas de uma tentativa cancelada são descartadas. O painel e o hook nunca deixam o microfone ativo ao sair da tela, ao ir para segundo plano ou ao cancelar.
 - **Faixa fora do catálogo** — quando a busca vem de uma faixa reconhecida e o catálogo não devolve versões, a tela mostra "Essa faixa ainda não está no catálogo" em vez de um "nada encontrado" genérico; histórico, filtros e busca por texto não são apagados.
-- **Sem credencial** — sem `AUDD_TOKEN` a rota responde 503 com mensagem de serviço não configurado e o aplicativo explica isso ao usuário; a busca por texto continua funcionando normalmente.
+- **Modo de demonstração funciona de imediato** — sem `AUDD_TOKEN` próprio, o servidor usa o **token público de demonstração `test`** que o próprio AudD publica no exemplo oficial da documentação (`backend/src/services/recognition/auddProvider.ts`, `TOKEN_DEMONSTRACAO_AUDD`; decisão em `criarProvedor`/`lerTokenAudd` no `recognitionService.ts`). A cota é limitada e **não é publicada pelo fornecedor**; por isso a resposta traz **`demo: true`** e o painel avisa "Identificado em modo de demonstração". Quando a cota acaba, o código **901** responde **429** com mensagem própria ("limite do modo de demonstração atingido; configure uma credencial AudD"). `AUDD_DEMO_MODE=off` desliga o recuo: sem token, a rota volta a responder **503** com "não está configurado".
+- **Medido de ponta a ponta nesta máquina (30/11/2026)** — amostra real de 12 s de Queen — Killer Queen (289.782 B, MP3): **HTTP 200 em 935 ms**, `{status:"matched", title:"Killer Queen", artist:"Queen", album:"Greatest Hits - We Will Rock You Edition", provider:"audd", demo:true}`. Um tom de 440 Hz de 3 s (sem música) respondeu **HTTP 200** com `{status:"no_match", provider:"audd", demo:true}` — resposta honesta, não erro. O mesmo token também foi validado por chamada direta ao AudD com MP3, M4A e WebM, todos **HTTP 200** com a mesma faixa.
+- **O Shazam privado não foi adotado** — as variantes medidas de `amp.shazam.com/discovery/v5/...` responderam **HTTP 415 com corpo vazio** em MP3/WAV/PCM, com `Content-Type` `application/octet-stream`/`audio/mpeg`/`audio/raw` e UAs okhttp/Dalvik. Não é API oficial, não é contrato publicamente suportado: implementar seria suposição, não integração.
 - **Fora do escopo da Regra 3** — o reconhecimento identifica a obra, mas **não** fornece áudio: as versões exibidas continuam vindo do catálogo e sendo filtradas por `audio_source_url` (Regra 7). Identificar uma música nunca autoriza obter, baixar ou reproduzir áudio de plataforma proibida.
 
 ### Decisão de tecnologia do reconhecimento (AudD × ShazamKit × ACRCloud)
@@ -450,8 +452,11 @@ DISCOGS_TOKEN=seu_token_pessoal_discogs
 DISCOGS_USER_AGENT=MusicGalaxy/1.0
 
 # Reconhecimento sonoro (POST /api/recognize)
+# Vazio = modo de demonstração com o token público do AudD (cota de teste).
+# Para uso contínuo, cole o token gratuito de https://dashboard.audd.io.
 RECOGNITION_PROVIDER=audd
-AUDD_TOKEN=seu_token_de_desenvolvedor_audd
+AUDD_TOKEN=
+AUDD_DEMO_MODE=auto
 RECOGNITION_RATE_LIMIT_WINDOW_MS=900000
 RECOGNITION_RATE_LIMIT_MAX_REQUESTS=20
 

@@ -14,11 +14,16 @@ import {
   validarAmostra,
 } from '../../src/services/recognition/audioPayload';
 import { lerDuracaoAmostra } from '../../src/services/recognition/duracaoAmostra';
-import { normalizarRespostaAudD } from '../../src/services/recognition/auddProvider';
+import {
+  AudDProvider,
+  normalizarRespostaAudD,
+  traduzirErroAudD,
+} from '../../src/services/recognition/auddProvider';
 import {
   criarProvedor,
   provedorDisponivel,
   reconhecerMusica,
+  tokenEmDemonstracao,
 } from '../../src/services/recognition/recognitionService';
 import { RecognitionError } from '../../src/services/recognition/types';
 
@@ -332,15 +337,37 @@ test('normalizarRespostaAudD ignora pontuação fora da faixa documentada', () =
 // Escolha e proteção do provedor
 // ============================================================
 
-test('provedor padrão fica indisponível sem credencial configurada', () => {
+test('provedor padrão fica indisponível sem credencial configurada e com o recuo de demonstração desligado', () => {
   const tokenAnterior = process.env['AUDD_TOKEN'];
+  const demoAnterior = process.env['AUDD_DEMO_MODE'];
   delete process.env['AUDD_TOKEN'];
+  process.env['AUDD_DEMO_MODE'] = 'off';
 
   try {
     assert.equal(provedorDisponivel(), false);
     assert.equal(criarProvedor().disponivel, false);
   } finally {
     if (tokenAnterior !== undefined) process.env['AUDD_TOKEN'] = tokenAnterior;
+    if (demoAnterior === undefined) {
+      delete process.env['AUDD_DEMO_MODE'];
+    } else {
+      process.env['AUDD_DEMO_MODE'] = demoAnterior;
+    }
+  }
+});
+
+test('sem token próprio o servidor cai no token público de demonstração', () => {
+  const tokenAnterior = process.env['AUDD_TOKEN'];
+  const demoAnterior = process.env['AUDD_DEMO_MODE'];
+  delete process.env['AUDD_TOKEN'];
+  delete process.env['AUDD_DEMO_MODE'];
+
+  try {
+    assert.equal(provedorDisponivel(), true);
+    assert.equal(tokenEmDemonstracao(), true);
+  } finally {
+    if (tokenAnterior !== undefined) process.env['AUDD_TOKEN'] = tokenAnterior;
+    if (demoAnterior !== undefined) process.env['AUDD_DEMO_MODE'] = demoAnterior;
   }
 });
 
@@ -376,9 +403,11 @@ test('provedor desconhecido configurado no ambiente vira erro de negócio', () =
   }
 });
 
-test('reconhecerMusica falha com segurança quando não há credencial', async () => {
+test('reconhecerMusica falha com segurança quando não há credencial e a demonstração está desligada', async () => {
   const tokenAnterior = process.env['AUDD_TOKEN'];
+  const demoAnterior = process.env['AUDD_DEMO_MODE'];
   delete process.env['AUDD_TOKEN'];
+  process.env['AUDD_DEMO_MODE'] = 'off';
 
   try {
     await assert.rejects(
@@ -393,5 +422,81 @@ test('reconhecerMusica falha com segurança quando não há credencial', async (
     );
   } finally {
     if (tokenAnterior !== undefined) process.env['AUDD_TOKEN'] = tokenAnterior;
+    if (demoAnterior === undefined) {
+      delete process.env['AUDD_DEMO_MODE'];
+    } else {
+      process.env['AUDD_DEMO_MODE'] = demoAnterior;
+    }
   }
+});
+
+// ============================================================
+// Token público de demonstração e erros documentados em 2026
+// ============================================================
+//
+// O AudD publica o token "test" no exemplo oficial da documentação. Ele é
+// aceito para experimentar a identificação sem cadastro, com cota limitada.
+// A resposta carrega demo=true e o limite tem mensagem própria, para o
+// usuário saber que a cota é de teste.
+
+test('token "test" é reconhecido como modo de demonstração', () => {
+  assert.equal(new AudDProvider('test').modoDemonstracao, true);
+  assert.equal(new AudDProvider(' token-pessoal ').modoDemonstracao, false);
+  assert.equal(new AudDProvider('').disponivel, false);
+});
+
+test('tokenEmDemonstracao acompanha a configuração do ambiente', () => {
+  const anterior = process.env['AUDD_TOKEN'];
+  const demoAnterior = process.env['AUDD_DEMO_MODE'];
+
+  try {
+    process.env['AUDD_TOKEN'] = 'test';
+    assert.equal(tokenEmDemonstracao(), true);
+
+    process.env['AUDD_TOKEN'] = 'token-pessoal';
+    assert.equal(tokenEmDemonstracao(), false);
+
+    delete process.env['AUDD_TOKEN'];
+    assert.equal(tokenEmDemonstracao(), true, 'sem token próprio vale o recuo de demonstração');
+
+    process.env['AUDD_DEMO_MODE'] = 'off';
+    assert.equal(tokenEmDemonstracao(), false, 'com o recuo desligado não há demonstração');
+  } finally {
+    if (anterior === undefined) {
+      delete process.env['AUDD_TOKEN'];
+    } else {
+      process.env['AUDD_TOKEN'] = anterior;
+    }
+    if (demoAnterior === undefined) {
+      delete process.env['AUDD_DEMO_MODE'];
+    } else {
+      process.env['AUDD_DEMO_MODE'] = demoAnterior;
+    }
+  }
+});
+
+test('erro 300 do AudD é falha de análise, nunca "sem correspondência"', () => {
+  const erro = traduzirErroAudD(300, false);
+
+  assert.equal(erro.status, 'provider_error');
+  assert.equal(erro.statusHttp, 502);
+  assert.match(erro.message, /não conseguiu analisar/i);
+});
+
+test('limite da cota tem mensagem própria em cada modo', () => {
+  const demonstracao = traduzirErroAudD(901, true);
+  assert.equal(demonstracao.status, 'provider_error');
+  assert.equal(demonstracao.statusHttp, 429);
+  assert.match(demonstracao.message, /demonstração/i);
+
+  const pessoal = traduzirErroAudD(901, false);
+  assert.equal(pessoal.statusHttp, 429);
+  assert.match(pessoal.message, /limite de identificações/i);
+});
+
+test('sucesso sem resultado é "sem correspondência"', () => {
+  const resultado = normalizarRespostaAudD({ status: 'success' });
+
+  assert.equal(resultado.status, 'no_match');
+  assert.equal(resultado.title, undefined);
 });

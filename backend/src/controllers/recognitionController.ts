@@ -9,6 +9,7 @@ import { Request, Response, NextFunction } from 'express';
 
 import {
   reconhecerMusica,
+  tokenEmDemonstracao,
 } from '../services/recognition/recognitionService';
 import { RecognitionError } from '../services/recognition/types';
 
@@ -43,9 +44,11 @@ export async function reconhecerMusicaNoAudio(
     const resultado = await reconhecerMusica(corpo.audio_base64);
 
     // "sem correspondência" é uma resposta válida do serviço, não um erro.
+    // A marca `demo` só aparece quando a credencial é o token público de
+    // demonstração — o aplicativo avisa que a cota é de teste.
     res.json({
       success: true,
-      data: resultado,
+      data: tokenEmDemonstracao() ? { ...resultado, demo: true } : resultado,
     });
   } catch (err) {
     if (err instanceof RecognitionError) {

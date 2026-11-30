@@ -2,7 +2,7 @@
 //
 // Fluxo da identificação (o usuário sempre no comando):
 //   1. Verifica a permissão do microfone e só pede se ainda não houver.
-//   2. Prepara o gravador e mostra uma contagem regressiva de 3 segundos.
+//   2. Prepara o gravador e começa a ouvir na hora — sem contagem prévia.
 //   3. Grava um trecho curto (12 segundos) e para sozinho.
 //   4. Lê o arquivo, envia ao backend e mostra o resultado.
 //   5. Apaga o arquivo temporário e libera o microfone.
@@ -14,7 +14,7 @@
 //     além do backend do Music Galaxy.
 //   - Um pedido por vez: iniciar durante uma tentativa cancela a anterior.
 //   - Cada tentativa tem um número (geração). Tudo o que chega atrasado de
-//     uma tentativa cancelada — contagem, gravação, resposta do servidor — é
+//     uma tentativa cancelada — gravação, resposta do servidor — é
 //     descartado em vez de escrever por cima do estado atual.
 
 import { useCallback, useEffect, useRef, useState } from 'react';
@@ -35,15 +35,10 @@ import { ErroReconhecimento, reconhecerMusica } from '../services/reconhecimento
 // 12 segundos é o suficiente para identificar a faixa com folga.
 export const DURACAO_CAPTURA_SEGUNDOS = 12;
 
-// Contagem regressiva antes de gravar — dá tempo de aproximar o aparelho
-// da fonte do som.
-export const CONTAGEM_REGRESSIVA_SEGUNDOS = 3;
-
 /** Situação do reconhecimento mostrada na interface. */
 export type EstadoReconhecimento =
   | 'ocioso'
   | 'preparando'
-  | 'contando'
   | 'gravando'
   | 'enviando'
   | 'concluido'
@@ -51,8 +46,8 @@ export type EstadoReconhecimento =
 
 export interface ResultadoUseReconhecimentoSonoro {
   estado: EstadoReconhecimento;
-  /** Segundos que faltam para a captura começar (contagem regressiva). */
-  contagem: number;
+  /** Segundos que faltam para a captura terminar (contagem decrescente). */
+  segundosRestantes: number;
   /** Resultado da última identificação bem-sucedida. */
   resultado: RecognitionResult | null;
   /** Mensagem de erro em português, quando estado = 'erro'. */
@@ -122,7 +117,7 @@ async function apagarArquivoTemporario(uri: string | null): Promise<void> {
 
 export function useReconhecimentoSonoro(): ResultadoUseReconhecimentoSonoro {
   const [estado, setEstado] = useState<EstadoReconhecimento>('ocioso');
-  const [contagem, setContagem] = useState(CONTAGEM_REGRESSIVA_SEGUNDOS);
+  const [segundosRestantes, setSegundosRestantes] = useState(0);
   const [resultado, setResultado] = useState<RecognitionResult | null>(null);
   const [mensagemErro, setMensagemErro] = useState<string | null>(null);
   const [statusErro, setStatusErro] = useState<RecognitionStatus | null>(null);
@@ -132,7 +127,7 @@ export function useReconhecimentoSonoro(): ResultadoUseReconhecimentoSonoro {
   const urlDaCaptura = useRef<string | null>(null);
 
   // Temporizadores e requisições em andamento — tudo cancelável.
-  const temporizadorContagem = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const temporizadorContagem = useRef<ReturnType<typeof setInterval> | null>(null);
   const temporizadorCaptura = useRef<ReturnType<typeof setTimeout> | null>(null);
   const controladorRequisicao = useRef<AbortController | null>(null);
   const arquivoTemporario = useRef<string | null>(null);
@@ -142,12 +137,10 @@ export function useReconhecimentoSonoro(): ResultadoUseReconhecimentoSonoro {
   const geracao = useRef(0);
   // Trava de reentrada: vale do começo da preparação até o fim do envio.
   const emAndamento = useRef(false);
-  // Libera a contagem regressiva quando a tentativa é cancelada.
-  const resolverContagem = useRef<(() => void) | null>(null);
 
   const limparTemporizadores = useCallback(() => {
     if (temporizadorContagem.current) {
-      clearTimeout(temporizadorContagem.current);
+      clearInterval(temporizadorContagem.current);
       temporizadorContagem.current = null;
     }
     if (temporizadorCaptura.current) {
@@ -162,6 +155,7 @@ export function useReconhecimentoSonoro(): ResultadoUseReconhecimentoSonoro {
       geracao.current += 1;
       emAndamento.current = false;
       limparTemporizadores();
+      setSegundosRestantes(0);
       setMensagemErro(mensagem);
       setStatusErro('microphone_unavailable');
       setEstado('erro');
@@ -208,8 +202,6 @@ export function useReconhecimentoSonoro(): ResultadoUseReconhecimentoSonoro {
     // Invalida tudo o que ainda estava em curso.
     geracao.current += 1;
     emAndamento.current = false;
-    resolverContagem.current?.();
-    resolverContagem.current = null;
     limparTemporizadores();
 
     controladorRequisicao.current?.abort();
@@ -224,7 +216,7 @@ export function useReconhecimentoSonoro(): ResultadoUseReconhecimentoSonoro {
     void pararGravacao();
     void apagarArquivoTemporario(uri);
 
-    setContagem(CONTAGEM_REGRESSIVA_SEGUNDOS);
+    setSegundosRestantes(0);
 
     if (estavaEmAndamento) {
       // Cancelamento durante a captura ou o envio tem desfecho próprio na
@@ -244,8 +236,6 @@ export function useReconhecimentoSonoro(): ResultadoUseReconhecimentoSonoro {
   const limparResultado = useCallback(() => {
     geracao.current += 1;
     emAndamento.current = false;
-    resolverContagem.current?.();
-    resolverContagem.current = null;
     limparTemporizadores();
     controladorRequisicao.current?.abort();
     controladorRequisicao.current = null;
@@ -254,7 +244,7 @@ export function useReconhecimentoSonoro(): ResultadoUseReconhecimentoSonoro {
     setResultado(null);
     setMensagemErro(null);
     setStatusErro(null);
-    setContagem(CONTAGEM_REGRESSIVA_SEGUNDOS);
+    setSegundosRestantes(0);
     setEstado('ocioso');
   }, [limparRecursos, limparTemporizadores]);
 
@@ -309,14 +299,28 @@ export function useReconhecimentoSonoro(): ResultadoUseReconhecimentoSonoro {
     }
   }, []);
 
-  /** Inicia a captura depois da contagem regressiva. */
+  /** Começa a ouvir imediatamente e conta os segundos que faltam. */
   const comecarCaptura = useCallback(async (minhaGeracao: number) => {
     try {
-      setEstado('gravando');
       urlDaCaptura.current = null;
 
       await gravador.prepareToRecordAsync();
       if (geracao.current !== minhaGeracao) return;
+
+      setEstado('gravando');
+      setSegundosRestantes(DURACAO_CAPTURA_SEGUNDOS);
+
+      // Contagem decrescente exibida no painel. É só apresentação: quem
+      // encerra a captura é o temporizador abaixo.
+      let restantes = DURACAO_CAPTURA_SEGUNDOS;
+      temporizadorContagem.current = setInterval(() => {
+        restantes -= 1;
+        setSegundosRestantes(restantes > 0 ? restantes : 0);
+        if (restantes <= 0 && temporizadorContagem.current) {
+          clearInterval(temporizadorContagem.current);
+          temporizadorContagem.current = null;
+        }
+      }, 1000);
 
       // Na web, o gravador do expo agenda um `stop()` interno quando recebe
       // `forDuration`. Se a captura já tiver sido encerrada por nós (fim pelo
@@ -335,6 +339,11 @@ export function useReconhecimentoSonoro(): ResultadoUseReconhecimentoSonoro {
       // encerramento, então a folga é curta para a amostra não ficar longa.
       temporizadorCaptura.current = setTimeout(() => {
         temporizadorCaptura.current = null;
+        if (temporizadorContagem.current) {
+          clearInterval(temporizadorContagem.current);
+          temporizadorContagem.current = null;
+        }
+        setSegundosRestantes(0);
         void pararGravacao().then(() => {
           if (geracao.current !== minhaGeracao) return;
 
@@ -358,6 +367,8 @@ export function useReconhecimentoSonoro(): ResultadoUseReconhecimentoSonoro {
       console.error('Falha ao iniciar a captura de áudio:', erro);
       if (geracao.current !== minhaGeracao) return;
 
+      limparTemporizadores();
+      setSegundosRestantes(0);
       emAndamento.current = false;
       setMensagemErro(
         'Não foi possível acessar o microfone. Verifique as permissões do aplicativo.'
@@ -365,7 +376,7 @@ export function useReconhecimentoSonoro(): ResultadoUseReconhecimentoSonoro {
       setStatusErro('microphone_unavailable');
       setEstado('erro');
     }
-  }, [gravador, pararGravacao, enviarAmostra]);
+  }, [gravador, limparTemporizadores, pararGravacao, enviarAmostra]);
 
   const iniciar = useCallback(async () => {
     // Um pedido por vez: iniciar de novo cancela a tentativa anterior.
@@ -381,6 +392,7 @@ export function useReconhecimentoSonoro(): ResultadoUseReconhecimentoSonoro {
     setResultado(null);
     setMensagemErro(null);
     setStatusErro(null);
+    setSegundosRestantes(0);
     setEstado('preparando');
 
     try {
@@ -403,40 +415,7 @@ export function useReconhecimentoSonoro(): ResultadoUseReconhecimentoSonoro {
         return;
       }
 
-      // 2. Contagem regressiva antes de começar a ouvir.
-      setContagem(CONTAGEM_REGRESSIVA_SEGUNDOS);
-      setEstado('contando');
-
-      await new Promise<void>((resolve) => {
-        let restantes = CONTAGEM_REGRESSIVA_SEGUNDOS;
-
-        resolverContagem.current = () => {
-          resolverContagem.current = null;
-          if (temporizadorContagem.current) {
-            clearTimeout(temporizadorContagem.current);
-            temporizadorContagem.current = null;
-          }
-          resolve();
-        };
-
-        const proximo = () => {
-          restantes -= 1;
-          setContagem(restantes);
-
-          if (restantes <= 0) {
-            resolverContagem.current?.();
-            return;
-          }
-
-          temporizadorContagem.current = setTimeout(proximo, 1000);
-        };
-
-        temporizadorContagem.current = setTimeout(proximo, 1000);
-      });
-
-      if (geracao.current !== minhaGeracao) return;
-
-      // 3. Captura e envio.
+      // 2. Captura e envio — começa a ouvir na hora, sem espera prévia.
       await comecarCaptura(minhaGeracao);
     } catch (erro) {
       if (geracao.current !== minhaGeracao) return;
@@ -468,8 +447,6 @@ export function useReconhecimentoSonoro(): ResultadoUseReconhecimentoSonoro {
     return () => {
       geracao.current += 1;
       emAndamento.current = false;
-      resolverContagem.current?.();
-      resolverContagem.current = null;
       limparTemporizadores();
       void pararGravacao();
       void limparRecursos();
@@ -478,11 +455,11 @@ export function useReconhecimentoSonoro(): ResultadoUseReconhecimentoSonoro {
 
   return {
     estado,
-    contagem,
+    segundosRestantes,
     resultado,
     mensagemErro,
     statusErro,
-    ocupado: estado === 'preparando' || estado === 'contando' || estado === 'gravando' || estado === 'enviando',
+    ocupado: estado === 'preparando' || estado === 'gravando' || estado === 'enviando',
     iniciar,
     cancelar,
     limparResultado,

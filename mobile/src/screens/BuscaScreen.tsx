@@ -44,6 +44,7 @@ import CustomButton from '../components/CustomButton';
 import BotaoTema from '../components/BotaoTema';
 import PainelReconhecimento from '../components/PainelReconhecimento';
 import { useReconhecimentoSonoro } from '../hooks/useReconhecimentoSonoro';
+import { montarTermoBusca } from '../services/reconhecimentoContrato';
 import { comAlfa, opacizar } from '../utils/cores';
 
 type NavProp = NativeStackNavigationProp<RootStackParamList, 'Busca'>;
@@ -532,13 +533,7 @@ export default function BuscaScreen(): React.JSX.Element {
     void reconhecimento.iniciar();
   }, [reconhecimento]);
 
-  // Envia a faixa reconhecida para a busca normal — o mesmo caminho usado
-  // pelas sugestões e pelo histórico, sem inventar termos.
-  const pesquisarFaixaReconhecida = useCallback((termoFaixa: string) => {
-    reconhecimento.limparResultado();
-    selecionarSugestao(termoFaixa, true);
-  }, [reconhecimento, selecionarSugestao]);
-
+  // Repete a identificação, começando uma captura nova.
   const repetirReconhecimento = useCallback(() => {
     void reconhecimento.iniciar();
   }, [reconhecimento]);
@@ -546,6 +541,29 @@ export default function BuscaScreen(): React.JSX.Element {
   const encerrarReconhecimento = useCallback(() => {
     reconhecimento.cancelar();
   }, [reconhecimento]);
+
+  // A busca no catálogo dispara sozinha assim que a faixa é identificada —
+  // o usuário não precisa tocar em nada depois de ouvir o trecho. O termo
+  // vem do resultado do serviço (nunca inventado) e é o mesmo que o botão
+  // "Pesquisar" usaria. `termoJaBuscado` impede repetir a busca enquanto o
+  // desfecho atual não mudar.
+  const termoJaBuscado = useRef<string | null>(null);
+
+  useEffect(() => {
+    if (reconhecimento.estado !== 'concluido') {
+      termoJaBuscado.current = null;
+      return;
+    }
+
+    const faixa = reconhecimento.resultado;
+    if (!faixa || faixa.status !== 'matched') return;
+
+    const termoFaixa = montarTermoBusca(faixa);
+    if (!termoFaixa || termoJaBuscado.current === termoFaixa) return;
+
+    termoJaBuscado.current = termoFaixa;
+    selecionarSugestao(termoFaixa, true);
+  }, [reconhecimento.estado, reconhecimento.resultado, selecionarSugestao]);
 
   const removerSugestao = useCallback(async (
     termoRemover: string,
@@ -815,11 +833,10 @@ export default function BuscaScreen(): React.JSX.Element {
             identificação em andamento ou resultado a mostrar. */}
         <PainelReconhecimento
           estado={reconhecimento.estado}
-          contagem={reconhecimento.contagem}
+          segundosRestantes={reconhecimento.segundosRestantes}
           resultado={reconhecimento.resultado}
           mensagemErro={reconhecimento.mensagemErro}
           statusErro={reconhecimento.statusErro}
-          aoPesquisar={pesquisarFaixaReconhecida}
           aoTentarNovamente={repetirReconhecimento}
           aoCancelar={encerrarReconhecimento}
           aoFechar={reconhecimento.limparResultado}

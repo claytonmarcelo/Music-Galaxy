@@ -10,7 +10,7 @@
 //     tecnologia (por exemplo um módulo nativo) sem alterar o controlador
 //     nem o aplicativo.
 
-import { AudDProvider } from './auddProvider';
+import { AudDProvider, TOKEN_DEMONSTRACAO_AUDD } from './auddProvider';
 import { validarAmostra } from './audioPayload';
 import { lerDuracaoAmostra } from './duracaoAmostra';
 import {
@@ -33,10 +33,31 @@ export const DURACAO_MAXIMA_APROXIMADA_SEGUNDOS = 45;
 /**
  * Lê a credencial do provedor do ambiente.
  *
+ * Quando o servidor não tem token próprio, cai no token público de
+ * demonstração (`test`) que o próprio AudD publica no exemplo oficial — é o
+ * que faz a identificação funcionar logo depois de instalar, com cota de
+ * teste e aviso explícito no aplicativo. `AUDD_DEMO_MODE=off` desliga esse
+ * recuo (o servidor passa a responder 503 sem token, como antes).
+ *
  * O valor nunca é devolvido ao aplicativo nem registrado em log.
  */
 function lerTokenAudd(): string {
-  return (process.env['AUDD_TOKEN'] || '').trim();
+  const proprio = (process.env['AUDD_TOKEN'] || '').trim();
+  if (proprio) return proprio;
+
+  const modoDemo = (process.env['AUDD_DEMO_MODE'] || 'auto').trim().toLowerCase();
+  return modoDemo === 'off' ? '' : TOKEN_DEMONSTRACAO_AUDD;
+}
+
+/**
+ * Diz se a credencial configurada é o token público de demonstração.
+ *
+ * A resposta da rota carrega essa marca para o aplicativo poder ser honesto
+ * sobre a origem da identificação (cota de teste, sem garantia de uso
+ * contínuo). O valor do token nunca sai do servidor.
+ */
+export function tokenEmDemonstracao(): boolean {
+  return lerTokenAudd() === TOKEN_DEMONSTRACAO_AUDD;
 }
 
 /**
@@ -118,8 +139,10 @@ export async function reconhecerMusica(audioBase64: string): Promise<Recognition
     );
   }
 
-  // 3. Provedor configurado. Sem credencial, a resposta é 503 — o aplicativo
-  //    explica isso ao usuário e a busca por texto continua funcionando.
+  // 3. Provedor configurado. Sem token próprio, o serviço usa o token
+  //    público de demonstração (cota de teste) e a resposta carrega
+  //    `demo: true`; só com AUDD_DEMO_MODE=off e sem token a rota responde
+  //    503, e o aplicativo explica isso sem quebrar a busca por texto.
   const provedor = criarProvedor();
 
   if (!provedor.disponivel) {

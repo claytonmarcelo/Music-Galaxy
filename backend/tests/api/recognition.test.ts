@@ -50,11 +50,16 @@ interface RespostaReconhecimento {
 let servidor: Server | undefined;
 let baseUrl = '';
 let tokenAnterior: string | undefined;
+let demoAnterior: string | undefined;
 
 before(async () => {
   // O teste garante o estado "sem credencial" sem depender do .env da máquina.
+  // O recuo de demonstração é desligado porque o cenário aqui é o servidor
+  // sem provedor nenhum — com ele ligado, a rota usaria o token público.
   tokenAnterior = process.env['AUDD_TOKEN'];
+  demoAnterior = process.env['AUDD_DEMO_MODE'];
   delete process.env['AUDD_TOKEN'];
+  process.env['AUDD_DEMO_MODE'] = 'off';
 
   servidor = criarApp().listen(0, '127.0.0.1');
   await once(servidor, 'listening');
@@ -75,6 +80,12 @@ after(async () => {
     delete process.env['AUDD_TOKEN'];
   } else {
     process.env['AUDD_TOKEN'] = tokenAnterior;
+  }
+
+  if (demoAnterior === undefined) {
+    delete process.env['AUDD_DEMO_MODE'];
+  } else {
+    process.env['AUDD_DEMO_MODE'] = demoAnterior;
   }
 });
 
